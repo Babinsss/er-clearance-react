@@ -3,6 +3,7 @@ import { Head, router } from '@inertiajs/react';
 import PortalLayout from '@/Layouts/PortalLayout';
 import Modal from '@/Components/Modal';
 import BillingReportsPanel from '@/Components/BillingReportsPanel';
+import HeadBillingMayGoHomePanel from '@/Components/HeadBillingMayGoHomePanel';
 
 export default function Billing({ 
     clearedPatients = [], 
@@ -18,10 +19,13 @@ export default function Billing({
     archivePage = 1,
     archivePerPage = 50,
     canGenerateReports = false,
+    canViewMayGoHome = true,
     isBillingHead = false,
+    mghActiveCount = 0,
 }) {
-    // Top-level Navigation: 'reports' (Head of Billing) | 'routing' | 'ready' | 'archived'
+    // Top-level Navigation: 'reports' (Head of Billing) | 'may_go_home' | 'routing' | 'ready' | 'archived'
     const [activeTab, setActiveTab] = useState(isBillingHead ? 'reports' : 'routing');
+    const [mghLiveCount, setMghLiveCount] = useState(mghActiveCount);
 
     // Search & Filter State
     const [searchTerm, setSearchTerm] = useState(archiveSearch || '');
@@ -562,6 +566,36 @@ export default function Billing({
                                         <span className={`text-[11px] font-normal ${activeTab === 'reports' ? 'text-teal-800/80' : 'text-slate-500'}`}>Alphabetical &amp; disposition</span>
                                     </div>
                                 </div>
+                            </button>
+                        )}
+
+                        {/* 5. MAY GO HOME (iHOMIS READ-ONLY) TAB (BILLING STAFF, HEAD & ADMIN) */}
+                        {canViewMayGoHome && (
+                            <button
+                                type="button"
+                                onClick={() => setActiveTab('may_go_home')}
+                                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all border ${
+                                    activeTab === 'may_go_home'
+                                        ? 'bg-teal-50 text-teal-900 border-teal-200 shadow-sm'
+                                        : 'text-slate-600 hover:bg-slate-50 border-transparent'
+                                }`}
+                            >
+                                <div className="flex items-center space-x-2.5">
+                                    <span className={`p-1.5 rounded-lg ${activeTab === 'may_go_home' ? 'bg-teal-600 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"></path></svg>
+                                    </span>
+                                    <div className="text-left">
+                                        <span className="block font-bold">May Go Home</span>
+                                        <span className={`text-[11px] font-normal ${activeTab === 'may_go_home' ? 'text-teal-800/80' : 'text-slate-500'}`}>iHOMIS &amp; PhilHealth</span>
+                                    </div>
+                                </div>
+                                {mghLiveCount > 0 && (
+                                    <span className={`text-[11px] px-2 py-0.5 rounded-full font-mono tabular-nums font-bold ${
+                                        activeTab === 'may_go_home' ? 'bg-teal-600 text-white' : 'bg-slate-200 text-slate-700'
+                                    }`}>
+                                        {mghLiveCount}
+                                    </span>
+                                )}
                             </button>
                         )}
                     </nav>
@@ -1540,6 +1574,13 @@ export default function Billing({
                     {/* ========================================================================= */}
                     {activeTab === 'reports' && canGenerateReports && (
                         <BillingReportsPanel liveSyncTick={liveSyncTick} />
+                    )}
+
+                    {/* ========================================================================= */}
+                    {/* TAB 5: MAY GO HOME PATIENTS (iHOMIS READ-ONLY)                            */}
+                    {/* ========================================================================= */}
+                    {activeTab === 'may_go_home' && canViewMayGoHome && (
+                        <HeadBillingMayGoHomePanel onActiveCountChange={setMghLiveCount} />
                     )}
 
                 </div>

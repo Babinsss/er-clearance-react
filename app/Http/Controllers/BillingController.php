@@ -549,7 +549,11 @@ class BillingController extends Controller
             'archivePage' => $archivePage,
             'archivePerPage' => $perPage,
             'canGenerateReports' => $this->isBillingHead($request->user()),
+            'canViewMayGoHome' => $this->isBillingAccess($request->user()),
             'isBillingHead' => $this->isStrictBillingHead($request->user()),
+            'mghActiveCount' => fn() => $this->isBillingAccess($request->user())
+                ? $this->getActiveMghCountSafe()
+                : 0,
         ]);
     }
 
@@ -573,6 +577,34 @@ class BillingController extends Controller
     {
         $dept = strtolower(trim($user->department ?? ''));
         return $this->isStrictBillingHead($user) || $dept === 'ict / admin';
+    }
+
+    /**
+     * Check if the user has Billing & Claims portal access (staff, head, or ICT / Admin).
+     */
+    private function isBillingAccess(?User $user): bool
+    {
+        $dept = strtolower(trim($user->department ?? ''));
+        return in_array($dept, [
+            'billing & claims',
+            'billing',
+            'claims',
+            'billing and claims',
+            'head of billing & claims',
+            'head of billing and claims',
+            'billing head',
+            'ict / admin',
+        ], true);
+    }
+
+    /**
+     * Abort unless authenticated user is Billing & Claims staff, Head of Billing & Claims, or ICT / Admin.
+     */
+    private function authorizeBillingAccess(Request $request): void
+    {
+        if (!$this->isBillingAccess($request->user())) {
+            abort(403, 'Unauthorized access to Billing & Claims May Go Home records.');
+        }
     }
 
     /**
@@ -940,5 +972,511 @@ class BillingController extends Controller
         }
 
         return response()->json($response);
+    }
+
+    /**
+     * Safely count active May Go Home (MGH) admissions in iHOMIS (read-only).
+     */
+    private function getActiveMghCountSafe(): int
+    {
+        try {
+            return (int) DB::connection('ihomis')
+                ->table('hadmlog')
+                ->where('admstat', 'A')
+                ->where('disnotice', 'Y')
+                ->count();
+        } catch (\Throwable $e) {
+            return 0;
+        }
+    }
+
+    /**
+     * Map iHOMIS dispcode / local clearance disposition to a normalized label and source.
+     */
+    private function resolveMghDisposition(?string $ihomisDispCode, ?string $clearanceDisp, bool $isDischarged): array
+    {
+        $code = strtoupper(trim((string) $ihomisDispCode));
+        $ihomisMap = [
+            'DISCH' => 'Discharged / Improved',
+            'DAMA' => 'HAMA / DAMA',
+            'TRANS' => 'Transferred',
+            'DIEDD' => 'Died',
+            'EXPIR' => 'Died',
+            'XPIRE' => 'Died',
+            'ABSC' => 'Absconded',
+        ];
+
+        if ($code !== '' && isset($ihomisMap[$code])) {
+            return [
+                'label' => $ihomisMap[$code],
+                'code' => $code,
+                'source' => 'ihomis',
+            ];
+        }
+
+        if ($code !== '') {
+            return [
+                'label' => $code,
+                'code' => $code,
+                'source' => 'ihomis',
+            ];
+        }
+
+        $localDisp = trim((string) $clearanceDisp);
+        if ($localDisp !== '') {
+            return [
+                'label' => $localDisp,
+                'code' => null,
+                'source' => 'clearance',
+            ];
+        }
+
+        return [
+            'label' => $isDischarged ? 'Discharged (Unspecified)' : 'Pending Final Discharge',
+            'code' => null,
+            'source' => 'pending',
+        ];
+    }
+
+    /**
+     * Hydrate raw iHOMIS MGH admission rows with ward/room, MGH order timestamp,
+     * local clearance routing state, normalized disposition, and PhilHealth flags.
+     */
+    private function hydrateMghRows($db, $rows): \Illuminate\Support\Collection
+    {
+        $enccodes = $rows->pluck('enccode')->unique()->values()->all();
+
+        $wardByEnccode = [];
+        if (!empty($enccodes)) {
+            $roomRows = $db->table('hpatroom as pr')
+                ->leftJoin('hward as w', 'pr.wardcode', '=', 'w.wardcode')
+                ->leftJoin('hroom as r', 'pr.rmintkey', '=', 'r.rmintkey')
+                ->leftJoin('hbed as b', 'pr.bdintkey', '=', 'b.bdintkey')
+                ->whereIn('pr.enccode', $enccodes)
+                ->orderByRaw("CASE WHEN pr.patrmstat = 'A' THEN 0 ELSE 1 END ASC")
+                ->orderByDesc('pr.hprdate')
+                ->orderByDesc('pr.hprtime')
+                ->select([
+                    'pr.enccode',
+                    'w.wardname',
+                    'r.rmname',
+                    'b.bdname',
+                ])
+                ->get();
+
+            foreach ($roomRows as $rr) {
+                if (!isset($wardByEnccode[$rr->enccode])) {
+                    $wardByEnccode[$rr->enccode] = $rr;
+                }
+            }
+        }
+
+        $mghOrderByEnccode = [];
+        if (!empty($enccodes)) {
+            $mghRows = $db->table('hdocord')
+                ->whereIn('enccode', $enccodes)
+                ->where('orcode', 'DISCH')
+                ->where(function ($q) {
+                    $q->whereNull('ordcon')->orWhere('ordcon', '!=', 'CANOR');
+                })
+                ->groupBy('enccode')
+                ->select([
+                    'enccode',
+                    DB::raw('MAX(dodate) as mgh_ordered_at'),
+                ])
+                ->get();
+
+            foreach ($mghRows as $mr) {
+                $mghOrderByEnccode[$mr->enccode] = $mr->mgh_ordered_at;
+            }
+        }
+
+        $clearanceByEnccode = [];
+        if (!empty($enccodes)) {
+            $clearanceByEnccode = ClearanceTransaction::whereIn('enccode', $enccodes)
+                ->get(['enccode', 'disposition', 'overall_status', 'room_ward'])
+                ->keyBy('enccode')
+                ->all();
+        }
+
+        return $rows->map(function ($row) use ($wardByEnccode, $mghOrderByEnccode, $clearanceByEnccode) {
+            $lastName = trim((string) ($row->patlast ?? ''));
+            $firstName = trim((string) ($row->patfirst ?? ''));
+            $middleName = trim((string) ($row->patmiddle ?? ''));
+            $suffix = trim((string) ($row->patsuffix ?? ''));
+
+            $fullName = $lastName . ', ' . $firstName
+                . ($middleName !== '' ? ' ' . mb_substr($middleName, 0, 1) . '.' : '')
+                . ($suffix !== '' ? ' ' . $suffix : '');
+
+            $roomInfo = $wardByEnccode[$row->enccode] ?? null;
+            $wardName = trim((string) ($roomInfo->wardname ?? ''));
+            $roomName = trim((string) ($roomInfo->rmname ?? ''));
+            $bedName = trim((string) ($roomInfo->bdname ?? ''));
+
+            $clearanceTx = $clearanceByEnccode[$row->enccode] ?? null;
+            $isDischarged = strtoupper(trim((string) $row->admstat)) === 'I';
+
+            $disp = $this->resolveMghDisposition(
+                $row->dispcode,
+                $clearanceTx->disposition ?? null,
+                $isDischarged
+            );
+
+            $isPhilHealth = strtoupper(trim((string) ($row->phicclaim ?? ''))) === 'Y'
+                || !empty($row->hpatcon_enccode);
+            $isNbb = $isPhilHealth && strtoupper(trim((string) ($row->nbb ?? ''))) === 'Y';
+            $isOecb = $isPhilHealth && strtoupper(trim((string) ($row->oecbclaim ?? ''))) === 'Y';
+
+            $mghOrderedAt = $mghOrderByEnccode[$row->enccode] ?? null;
+            $sortDate = $mghOrderedAt ?: ($row->disdate ?: $row->admdate);
+
+            return [
+                'enccode' => $row->enccode,
+                'hpercode' => $row->hpercode,
+                'patient_name' => trim($fullName),
+                'ward' => $wardName !== '' ? $wardName : ($clearanceTx->room_ward ?? 'Unspecified Ward'),
+                'room_bed' => trim(implode(' / ', array_filter([$roomName, $bedName]))),
+                'service_type' => trim((string) ($row->service_type ?? '')),
+                'admission_status' => $isDischarged ? 'Discharged' : 'Admitted (MGH)',
+                'is_discharged' => $isDischarged,
+                'admdate' => $row->admdate,
+                'admdate_formatted' => $row->admdate ? date('M d, Y h:i A', strtotime($row->admdate)) : '—',
+                'mgh_ordered_at' => $mghOrderedAt,
+                'mgh_ordered_formatted' => $mghOrderedAt ? date('M d, Y h:i A', strtotime($mghOrderedAt)) : '—',
+                'disdate' => $row->disdate,
+                'disdate_formatted' => $row->disdate ? date('M d, Y h:i A', strtotime($row->disdate)) : null,
+                'disposition' => $disp['label'],
+                'disposition_code' => $disp['code'],
+                'disposition_source' => $disp['source'],
+                'is_philhealth' => $isPhilHealth,
+                'philhealth_label' => $isPhilHealth ? 'PhilHealth' : 'Non-PhilHealth',
+                'is_nbb' => $isNbb,
+                'is_oecb' => $isOecb,
+                'clearance_status' => $clearanceTx->overall_status ?? null,
+                '_sort_ts' => $sortDate ? strtotime($sortDate) : 0,
+            ];
+        });
+    }
+
+    /**
+     * Read-only JSON endpoint for Billing & Claims (Staff, Head, ICT/Admin):
+     * Lists iHOMIS patients with a May Go Home (disnotice = 'Y') order,
+     * their disposition, and PhilHealth vs. Non-PhilHealth status across
+     * Active MGH, Today, Last 7 Days, or All Time.
+     */
+    public function mayGoHomePatients(Request $request)
+    {
+        $this->authorizeBillingAccess($request);
+
+        $period = strtolower(trim((string) $request->query('period', '')));
+        if ($period === '') {
+            // Backward compatibility with previous scope param
+            $legacyScope = strtolower(trim((string) $request->query('scope', 'active')));
+            $period = $legacyScope === 'recent_7d' ? '7d' : 'active';
+        }
+        if (!in_array($period, ['active', 'today', '7d', 'all'], true)) {
+            $period = 'active';
+        }
+
+        $philhealthFilter = strtolower(trim((string) $request->query('philhealth', 'all')));
+        if (!in_array($philhealthFilter, ['all', 'philhealth', 'non_philhealth'], true)) {
+            $philhealthFilter = 'all';
+        }
+
+        $wardFilter = trim((string) $request->query('ward', 'all'));
+        $dispositionFilter = trim((string) $request->query('disposition', 'all'));
+        $search = trim((string) $request->query('search', ''));
+        $page = max(1, (int) $request->query('page', 1));
+        $perPage = 50;
+
+        try {
+            $db = DB::connection('ihomis');
+
+            $baseSelect = [
+                'a.enccode',
+                'a.hpercode',
+                'a.admstat',
+                'a.admdate',
+                'a.disdate',
+                'a.dispcode',
+                'a.disnotice',
+                'p.patlast',
+                'p.patfirst',
+                'p.patmiddle',
+                'p.patsuffix',
+                'e.phicclaim',
+                'ts.tsdesc as service_type',
+                'pc.enccode as hpatcon_enccode',
+                'pc.nbb',
+                'pc.oecbclaim',
+            ];
+
+            // ALL TIME: Server-side SQL filtering & LIMIT+1 pagination (fast across 60k+ historical rows)
+            if ($period === 'all') {
+                $query = $db->table('hadmlog as a')
+                    ->join('henctr as e', 'a.enccode', '=', 'e.enccode')
+                    ->join('hperson as p', 'a.hpercode', '=', 'p.hpercode')
+                    ->leftJoin('hpatcon as pc', 'a.enccode', '=', 'pc.enccode')
+                    ->leftJoin('htypser as ts', 'a.tscode', '=', 'ts.tscode')
+                    ->where('a.disnotice', 'Y');
+
+                if ($philhealthFilter === 'philhealth') {
+                    $query->where(function ($q) {
+                        $q->where('e.phicclaim', 'Y')->orWhereNotNull('pc.enccode');
+                    });
+                } elseif ($philhealthFilter === 'non_philhealth') {
+                    $query->where(function ($q) {
+                        $q->whereNull('e.phicclaim')->orWhere('e.phicclaim', '!=', 'Y');
+                    })->whereNull('pc.enccode');
+                }
+
+                if ($wardFilter !== '' && $wardFilter !== 'all') {
+                    $wardCodes = $db->table('hward')
+                        ->where('wardname', $wardFilter)
+                        ->pluck('wardcode')
+                        ->all();
+                    if (empty($wardCodes)) {
+                        $query->whereRaw('1 = 0');
+                    } else {
+                        $query->whereExists(function ($sub) use ($wardCodes) {
+                            $sub->select(DB::raw(1))
+                                ->from('hpatroom as pr')
+                                ->whereColumn('pr.enccode', 'a.enccode')
+                                ->whereIn('pr.wardcode', $wardCodes);
+                        });
+                    }
+                }
+
+                if ($dispositionFilter !== '' && $dispositionFilter !== 'all') {
+                    match ($dispositionFilter) {
+                        'Pending Final Discharge' => $query->where('a.admstat', 'A')
+                            ->where(fn($q) => $q->whereNull('a.dispcode')->orWhereRaw("TRIM(a.dispcode) = ''")),
+                        'Discharged / Improved' => $query->where('a.dispcode', 'DISCH'),
+                        'HAMA / DAMA' => $query->where('a.dispcode', 'DAMA'),
+                        'Transferred' => $query->where('a.dispcode', 'TRANS'),
+                        'Died' => $query->whereIn('a.dispcode', ['DIEDD', 'EXPIR', 'XPIRE']),
+                        'Absconded' => $query->where('a.dispcode', 'ABSC'),
+                        default => $query->where('a.dispcode', $dispositionFilter),
+                    };
+                }
+
+                $noSearchMatches = false;
+                if ($search !== '') {
+                    if (str_contains($search, '/')) {
+                        $query->where('a.enccode', 'LIKE', $search . '%');
+                    } elseif (preg_match('/^\d+$/', $search)) {
+                        $query->where('a.hpercode', 'LIKE', '%' . $search . '%');
+                    } else {
+                        $parts = array_values(array_filter(array_map('trim', explode(',', $search))));
+                        $personQ = $db->table('hperson');
+                        if (count($parts) >= 2) {
+                            $personQ->where('patlast', 'LIKE', $parts[0] . '%')
+                                ->where('patfirst', 'LIKE', $parts[1] . '%');
+                        } else {
+                            $personQ->where(function ($q) use ($search) {
+                                $q->where('patlast', 'LIKE', $search . '%')
+                                  ->orWhere('patfirst', 'LIKE', $search . '%');
+                            });
+                        }
+                        $matchedHpercodes = $personQ->limit(500)->pluck('hpercode')->all();
+                        if (empty($matchedHpercodes)) {
+                            $noSearchMatches = true;
+                        } else {
+                            $query->whereIn('a.hpercode', $matchedHpercodes);
+                        }
+                    }
+                }
+
+                $rows = $noSearchMatches
+                    ? collect()
+                    : $query->orderByDesc('a.admdate')
+                        ->limit($perPage + 1)
+                        ->offset(($page - 1) * $perPage)
+                        ->select($baseSelect)
+                        ->get();
+
+                $hasMore = $rows->count() > $perPage;
+                $pageRows = $rows->take($perPage);
+
+                $records = $this->hydrateMghRows($db, $pageRows)
+                    ->map(function ($item) {
+                        unset($item['_sort_ts']);
+                        return $item;
+                    })
+                    ->values();
+
+                $availableWards = $db->table('hward')
+                    ->where('wardstat', 'A')
+                    ->orderBy('wardname')
+                    ->pluck('wardname')
+                    ->map(fn($w) => trim((string) $w))
+                    ->filter()
+                    ->unique()
+                    ->values();
+
+                $availableDispositions = collect([
+                    'Pending Final Discharge',
+                    'Discharged / Improved',
+                    'HAMA / DAMA',
+                    'Transferred',
+                    'Died',
+                    'Absconded',
+                ]);
+
+                return response()->json([
+                    'records' => $records,
+                    'summary' => [
+                        'total' => null,
+                        'active_mgh' => null,
+                        'discharged' => null,
+                        'philhealth' => null,
+                        'non_philhealth' => null,
+                        'nbb' => null,
+                        'is_paginated_all_time' => true,
+                    ],
+                    'pagination' => [
+                        'current_page' => $page,
+                        'per_page' => $perPage,
+                        'has_prev' => $page > 1,
+                        'has_next' => $hasMore,
+                        'total' => null,
+                        'last_page' => null,
+                        'from' => $records->isEmpty() ? 0 : (($page - 1) * $perPage + 1),
+                        'to' => $records->isEmpty() ? 0 : (($page - 1) * $perPage + $records->count()),
+                    ],
+                    'availableWards' => $availableWards,
+                    'availableDispositions' => $availableDispositions,
+                    'period' => $period,
+                    'syncedAt' => now('Asia/Manila')->format('M d, Y h:i:s A'),
+                ]);
+            }
+
+            // BOUNDED PERIODS ('active', 'today', '7d'): fast full hydration + exact summary counts
+            $query = $db->table('hadmlog as a')
+                ->join('henctr as e', 'a.enccode', '=', 'e.enccode')
+                ->join('hperson as p', 'a.hpercode', '=', 'p.hpercode')
+                ->leftJoin('hpatcon as pc', 'a.enccode', '=', 'pc.enccode')
+                ->leftJoin('htypser as ts', 'a.tscode', '=', 'ts.tscode')
+                ->where('a.disnotice', 'Y');
+
+            if ($period === 'active') {
+                $query->where('a.admstat', 'A');
+            } else {
+                $cutoff = $period === 'today'
+                    ? now('Asia/Manila')->format('Y-m-d 00:00:00')
+                    : now('Asia/Manila')->subDays(6)->format('Y-m-d 00:00:00');
+
+                $dischOrderEnccodes = $db->table('hdocord')
+                    ->where('orcode', 'DISCH')
+                    ->where('dodate', '>=', $cutoff)
+                    ->where(function ($q) {
+                        $q->whereNull('ordcon')->orWhere('ordcon', '!=', 'CANOR');
+                    })
+                    ->distinct()
+                    ->pluck('enccode')
+                    ->all();
+
+                $query->where(function ($q) use ($cutoff, $dischOrderEnccodes) {
+                    $q->where('a.disdate', '>=', $cutoff);
+                    if (!empty($dischOrderEnccodes)) {
+                        $q->orWhereIn('a.enccode', $dischOrderEnccodes);
+                    }
+                });
+            }
+
+            $rows = $query->select($baseSelect)->get();
+
+            $allHydrated = $this->hydrateMghRows($db, $rows)
+                ->sortByDesc('_sort_ts')
+                ->values()
+                ->map(function ($item) {
+                    unset($item['_sort_ts']);
+                    return $item;
+                });
+
+            $availableWards = $allHydrated->pluck('ward')
+                ->filter()
+                ->unique()
+                ->sort()
+                ->values();
+
+            $availableDispositions = $allHydrated->pluck('disposition')
+                ->filter()
+                ->unique()
+                ->sort()
+                ->values();
+
+            // Summary counts across the selected period (before PhilHealth/ward/search sub-filters)
+            $summary = [
+                'total' => $allHydrated->count(),
+                'active_mgh' => $allHydrated->where('is_discharged', false)->count(),
+                'discharged' => $allHydrated->where('is_discharged', true)->count(),
+                'philhealth' => $allHydrated->where('is_philhealth', true)->count(),
+                'non_philhealth' => $allHydrated->where('is_philhealth', false)->count(),
+                'nbb' => $allHydrated->where('is_nbb', true)->count(),
+                'is_paginated_all_time' => false,
+            ];
+
+            // Apply optional sub-filters uniformly
+            $filtered = $allHydrated->filter(function ($item) use ($philhealthFilter, $wardFilter, $dispositionFilter, $search) {
+                if ($philhealthFilter === 'philhealth' && !$item['is_philhealth']) {
+                    return false;
+                }
+                if ($philhealthFilter === 'non_philhealth' && $item['is_philhealth']) {
+                    return false;
+                }
+                if ($wardFilter !== '' && $wardFilter !== 'all' && $item['ward'] !== $wardFilter) {
+                    return false;
+                }
+                if ($dispositionFilter !== '' && $dispositionFilter !== 'all' && $item['disposition'] !== $dispositionFilter) {
+                    return false;
+                }
+                if ($search !== '') {
+                    $term = mb_strtolower($search);
+                    $haystack = mb_strtolower(implode(' ', [
+                        $item['patient_name'],
+                        $item['hpercode'],
+                        $item['enccode'],
+                        $item['ward'],
+                        $item['service_type'],
+                        $item['disposition'],
+                    ]));
+                    if (!str_contains($haystack, $term)) {
+                        return false;
+                    }
+                }
+                return true;
+            })->values();
+
+            $totalFiltered = $filtered->count();
+            $lastPage = max(1, (int) ceil($totalFiltered / $perPage));
+            $safePage = min($page, $lastPage);
+            $pageRecords = $filtered->slice(($safePage - 1) * $perPage, $perPage)->values();
+
+            return response()->json([
+                'records' => $pageRecords,
+                'summary' => $summary,
+                'pagination' => [
+                    'current_page' => $safePage,
+                    'per_page' => $perPage,
+                    'has_prev' => $safePage > 1,
+                    'has_next' => $safePage < $lastPage,
+                    'total' => $totalFiltered,
+                    'last_page' => $lastPage,
+                    'from' => $totalFiltered === 0 ? 0 : (($safePage - 1) * $perPage + 1),
+                    'to' => $totalFiltered === 0 ? 0 : (($safePage - 1) * $perPage + $pageRecords->count()),
+                ],
+                'availableWards' => $availableWards,
+                'availableDispositions' => $availableDispositions,
+                'period' => $period,
+                'syncedAt' => now('Asia/Manila')->format('M d, Y h:i:s A'),
+            ]);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'message' => 'Unable to query iHOMIS May Go Home records right now.',
+                'error' => config('app.debug') ? $e->getMessage() : null,
+            ], 500);
+        }
     }
 }

@@ -394,6 +394,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/billing/reports', [BillingController::class, 'routedReports'])->name('billing.reports');
     Route::get('/billing/reports/print', [BillingController::class, 'printRoutedReports'])->name('billing.reports.print');
     Route::get('/billing/reports/csv', [BillingController::class, 'exportRoutedReportsCsv'])->name('billing.reports.csv');
+    Route::get('/billing/may-go-home', [BillingController::class, 'mayGoHomePatients'])->name('billing.may-go-home');
 
     // --- CLEARANCE ROUTES ---
     Route::post('/transactions', [ClearanceController::class, 'storeTransaction'])->name('transactions.store');

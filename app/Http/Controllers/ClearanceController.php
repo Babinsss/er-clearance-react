@@ -795,17 +795,6 @@ class ClearanceController extends Controller
             ]
         );
 
-        // When routing from Outpatient, automatically clear all cost centers except HDU
-        if ($isOutpatientWard) {
-            $autoDepts = ['Pharmacy', 'Laboratory', 'Radiology', 'Cardio Pulmo', 'CSR'];
-            foreach ($autoDepts as $d) {
-                ClearanceLog::firstOrCreate(
-                    ['enccode' => $request->enccode, 'department' => $d],
-                    ['user_id' => $request->user()->id]
-                );
-            }
-        }
-
         self::recalculateStatus($request->enccode);
 
         return back();
@@ -821,22 +810,6 @@ class ClearanceController extends Controller
         // Do not revert archived or cancelled transactions
         if (in_array($transaction->overall_status, ['Archived', 'Cancelled'])) {
             return;
-        }
-
-        $wardStr = strtolower(trim($transaction->room_ward ?? ''));
-        $isOutpatient = str_contains($wardStr, 'outpatient') || str_contains($wardStr, 'opd') || str_contains($wardStr, 'hemodialysis') || str_contains($wardStr, 'dialysis') || str_contains($wardStr, 'hdu');
-
-        if ($isOutpatient) {
-            // Outpatient encounters automatically clear from standard cost centers except HDU (and any toggled OR/NICU)
-            $autoDepts = ['Pharmacy', 'Laboratory', 'Radiology', 'Cardio Pulmo', 'CSR'];
-            $encoderUser = \App\Models\User::where('name', $transaction->encoded_by)->first() ?? \App\Models\User::first();
-            $autoUserId = $encoderUser ? $encoderUser->id : 1;
-            foreach ($autoDepts as $d) {
-                ClearanceLog::firstOrCreate(
-                    ['enccode' => $enccode, 'department' => $d],
-                    ['user_id' => $autoUserId]
-                );
-            }
         }
 
         $requiredDepartments = BillingController::getRequiredDepartmentsForWard(

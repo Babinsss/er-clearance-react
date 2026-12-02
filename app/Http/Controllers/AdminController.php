@@ -244,17 +244,6 @@ class AdminController extends Controller
             'requires_nicu' => $allowsAdditionalClearance && (bool) ($validated['requires_nicu'] ?? false),
         ]);
 
-        // When room_ward is changed to an Outpatient ward, auto-clear standard departments
-        if ($isOutpatientWard) {
-            $autoDepts = ['Pharmacy', 'Laboratory', 'Radiology', 'Cardio Pulmo', 'CSR'];
-            foreach ($autoDepts as $d) {
-                ClearanceLog::firstOrCreate(
-                    ['enccode' => $tx->enccode, 'department' => $d],
-                    ['user_id' => $request->user()->id]
-                );
-            }
-        }
-
         if ($newStatus === 'Cancelled') {
             ClearanceLog::where('enccode', $tx->enccode)->delete();
         } elseif ($newStatus !== 'Archived') {

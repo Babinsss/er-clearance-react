@@ -311,4 +311,66 @@ class AdditionalClearanceRoutingTest extends TestCase
         // Newly auto-cleared stations use admin user_id
         $this->assertSame($admin->id, $logs->get('NICU')->user_id);
     }
+
+    public function test_outpatient_routing_does_not_auto_clear_any_cost_center(): void
+    {
+        $opdUser = User::factory()->create(['department' => 'Outpatient']);
+        $supervisor = User::factory()->create(['department' => 'Supervisor']);
+        $admin = User::factory()->create(['department' => 'ICT / Admin']);
+
+        $this->actingAs($opdUser)
+            ->post('/transactions', [
+                'enccode' => 'ENC-OPD-NO-AUTO-01',
+                'hospital_number' => '000000888010',
+                'patient_name' => 'OPD, MANUAL CLEAR',
+                'disposition' => 'Improved',
+            ])
+            ->assertRedirect();
+
+        $tx = ClearanceTransaction::where('enccode', 'ENC-OPD-NO-AUTO-01')->firstOrFail();
+        $this->assertSame('Routing in Progress', $tx->overall_status);
+        $this->assertSame(0, ClearanceLog::where('enccode', 'ENC-OPD-NO-AUTO-01')->count());
+
+        ClearanceController::recalculateStatus('ENC-OPD-NO-AUTO-01');
+        $this->assertSame(0, ClearanceLog::where('enccode', 'ENC-OPD-NO-AUTO-01')->count());
+
+        // Supervisor and Admin ward updates to Outpatient also do not auto-clear
+        $this->actingAs($supervisor)
+            ->put("/supervisor/transactions/{$tx->id}", [
+                'hospital_number' => $tx->hospital_number,
+                'patient_name' => $tx->patient_name,
+                'room_ward' => 'Outpatient',
+                'disposition' => 'Improved',
+                'overall_status' => 'Routing in Progress',
+            ])
+            ->assertRedirect();
+
+        $this->actingAs($admin)
+            ->put("/admin/transactions/{$tx->id}", [
+                'hospital_number' => $tx->hospital_number,
+                'patient_name' => $tx->patient_name,
+                'room_ward' => 'Outpatient',
+                'disposition' => 'Improved',
+                'overall_status' => 'Routing in Progress',
+            ])
+            ->assertRedirect();
+
+        $this->assertSame(0, ClearanceLog::where('enccode', 'ENC-OPD-NO-AUTO-01')->count());
+
+        // Clearing only HDU is no longer enough while standard stations remain pending
+        $hduUser = User::factory()->create(['department' => 'HDU']);
+        $this->actingAs($hduUser)
+            ->post('/clearance', ['enccode' => 'ENC-OPD-NO-AUTO-01', 'department' => 'HDU'])
+            ->assertRedirect();
+        $this->assertSame('Routing in Progress', $tx->fresh()->overall_status);
+
+        foreach (['Pharmacy', 'Laboratory', 'Radiology', 'Cardio Pulmo', 'CSR'] as $dept) {
+            $staff = User::factory()->create(['department' => $dept]);
+            $this->actingAs($staff)
+                ->post('/clearance', ['enccode' => 'ENC-OPD-NO-AUTO-01', 'department' => $dept])
+                ->assertRedirect();
+        }
+
+        $this->assertSame('Cleared', $tx->fresh()->overall_status);
+    }
 }
