@@ -4,7 +4,7 @@ import PortalLayout from '@/Layouts/PortalLayout';
 import Modal from '@/Components/Modal';
 import ConfirmDialog from '@/Components/ConfirmDialog';
 import axios from 'axios';
-import { getRequiredDepartments, isDepartmentCleared, findDepartmentRemark, supportsAdditionalClearance } from '@/utils/clearanceRouting';
+import { getRequiredDepartments, isDepartmentCleared, findDepartmentRemark, supportsAdditionalClearance, isErWard, formatArrivalInputValue } from '@/utils/clearanceRouting';
 
 export default function Ward({
     searchQuery,
@@ -21,6 +21,7 @@ export default function Ward({
     const isSurgOrthoWard = wardLower.includes('ortho') || wardLower.includes('surg');
     const isNicuStation = wardLower === 'nicu' || wardLower.includes('neonatal');
     const showAdditionalClearance = supportsAdditionalClearance(wardName);
+    const isEr = isErWard(wardName);
 
     const [activeTab, setActiveTab] = useState('active');
     const [queueSearch, setQueueSearch] = useState('');
@@ -48,9 +49,8 @@ export default function Ward({
     const [form, setForm] = useState({
         hospital_number: searchQuery || '',
         patient_name: patient?.name || '',
-        arrival_datetime: patient?.arrival_datetime || '',
+        arrival_datetime: formatArrivalInputValue(patient?.arrival_datetime, wardName),
         disposition: patient?.disposition || '',
-        diagnosis: patient?.diagnosis || '',
         is_oecb: '', // Blank by default to force a Yes/No choice
         is_for_procedure: '',
         procedure_type: '',
@@ -118,9 +118,8 @@ export default function Ward({
                 setForm(prev => ({
                     ...prev,
                     patient_name: patient.name,
-                    arrival_datetime: patient.arrival_datetime || '',
+                    arrival_datetime: formatArrivalInputValue(patient.arrival_datetime, wardName),
                     disposition: patient.disposition || '',
-                    diagnosis: patient.diagnosis || '',
                     is_oecb: '',
                     is_for_procedure: '',
                     procedure_type: '',
@@ -139,7 +138,6 @@ export default function Ward({
                     patient_name: '',
                     arrival_datetime: '',
                     disposition: '',
-                    diagnosis: '',
                     is_oecb: '',
                     is_for_procedure: '',
                     procedure_type: '',
@@ -180,7 +178,6 @@ export default function Ward({
             patient_name: form.patient_name,
             arrival_datetime: form.arrival_datetime,
             disposition: form.disposition,
-            diagnosis: showAdditionalClearance ? form.diagnosis : '',
             room_ward: wardName,
             is_oecb: form.is_oecb === 'Yes', // Converts "Yes" to true for the database
             is_for_procedure: form.is_oecb === 'No' && form.is_for_procedure === 'Yes',
@@ -199,7 +196,6 @@ export default function Ward({
                     patient_name: '',
                     arrival_datetime: '',
                     disposition: '',
-                    diagnosis: '',
                     is_oecb: '',
                     is_for_procedure: '',
                     procedure_type: '',
@@ -350,10 +346,10 @@ export default function Ward({
 
                         <div>
                             <label className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-1">
-                                {showAdditionalClearance ? 'Date Admitted' : 'Arrival Time'}
+                                {isEr ? 'Arrival Time' : 'Date Admitted'}
                             </label>
                             <input 
-                                type="datetime-local" 
+                                type={isEr ? 'datetime-local' : 'date'} 
                                 value={form.arrival_datetime}
                                 onChange={e => setForm({...form, arrival_datetime: e.target.value})}
                                 className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-teal-500" 
@@ -377,24 +373,6 @@ export default function Ward({
                                 <option value="Died">Died</option>
                             </select>
                         </div>
-
-                        {showAdditionalClearance && (
-                            <div>
-                                <label htmlFor="ward-diagnosis" className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-1">
-                                    Diagnosis <span className="text-rose-500">*</span>
-                                </label>
-                                <textarea
-                                    id="ward-diagnosis"
-                                    rows="2"
-                                    maxLength={1000}
-                                    value={form.diagnosis}
-                                    onChange={e => setForm({...form, diagnosis: e.target.value})}
-                                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-teal-500 resize-y"
-                                    placeholder="Encode primary / admitting diagnosis..."
-                                    required
-                                />
-                            </div>
-                        )}
 
                         {/* REQUIRED YES/NO RADIO BUTTONS FOR ER */}
                         {wardName === 'Emergency Room' && (

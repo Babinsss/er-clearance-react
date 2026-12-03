@@ -1,0 +1,324 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\ClearanceLog;
+use App\Models\ClearanceTransaction;
+use App\Models\User;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Inertia\Testing\AssertableInertia as Assert;
+use Tests\TestCase;
+
+class CostCenterChargeAlignmentTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Config::set('database.connections.ihomis', [
+            'driver' => 'sqlite',
+            'database' => ':memory:',
+            'prefix' => '',
+        ]);
+        DB::purge('ihomis');
+
+        $ihomis = DB::connection('ihomis');
+        $pdo = $ihomis->getPdo();
+        if (method_exists($pdo, 'sqliteCreateFunction')) {
+            $pdo->sqliteCreateFunction('CONCAT', fn (...$args) => implode('', $args), -1);
+        }
+
+        $schema = Schema::connection('ihomis');
+        $schema->create('henctr', function (Blueprint $table) {
+            $table->string('enccode')->primary();
+            $table->string('hpercode');
+            $table->string('encdate');
+            $table->string('toecode')->nullable();
+            $table->string('encstat')->nullable();
+        });
+        $schema->create('hadmlog', function (Blueprint $table) {
+            $table->string('enccode')->primary();
+            $table->string('hpercode');
+            $table->string('admdate');
+            $table->string('disdate')->nullable();
+        });
+        $schema->create('hdocord', function (Blueprint $table) {
+            $table->string('enccode');
+            $table->string('dodate');
+            $table->string('orcode')->nullable();
+            $table->string('doctype')->nullable();
+            $table->string('proccode')->nullable();
+            $table->string('pcchrgcod')->nullable();
+            $table->string('estatus')->nullable();
+            $table->string('ordcon')->nullable();
+            $table->string('orderupd')->nullable();
+        });
+        $schema->create('hprocm', function (Blueprint $table) {
+            $table->string('proccode');
+            $table->string('procdesc')->nullable();
+        });
+        $schema->create('hcharge', function (Blueprint $table) {
+            $table->string('chrgcode');
+            $table->string('chrgdesc')->nullable();
+        });
+        $schema->create('hdmhdr', function (Blueprint $table) {
+            $table->string('dmdcomb');
+            $table->string('dmdctr')->nullable();
+            $table->string('grpcode')->nullable();
+            $table->string('brandname')->nullable();
+        });
+        $schema->create('hdruggrp', function (Blueprint $table) {
+            $table->string('grpcode');
+            $table->string('gencode')->nullable();
+        });
+        $schema->create('hgen', function (Blueprint $table) {
+            $table->string('gencode');
+            $table->string('gendesc')->nullable();
+        });
+        $schema->create('hclass2', function (Blueprint $table) {
+            $table->string('cl2comb');
+            $table->string('cl1comb')->nullable();
+            $table->string('cl2desc')->nullable();
+            $table->string('pharmaceutical')->nullable();
+        });
+        $schema->create('hrxo', function (Blueprint $table) {
+            $table->string('enccode');
+            $table->string('dodate');
+            $table->string('dmdcomb');
+            $table->string('estatus')->nullable();
+            $table->string('rxostatus')->nullable();
+            $table->decimal('qtybal', 10, 2)->default(0);
+            $table->decimal('qtyissued', 10, 2)->default(0);
+            $table->string('ordcon')->nullable();
+            $table->string('orderupd')->nullable();
+        });
+        $schema->create('hpatchrg', function (Blueprint $table) {
+            $table->string('enccode');
+            $table->string('pcchrgdte');
+            $table->string('chargcode')->nullable();
+            $table->string('itemcode')->nullable();
+            $table->string('pcstat')->nullable();
+            $table->string('deleted_at')->nullable();
+        });
+        $schema->create('hproc', function (Blueprint $table) {
+            $table->string('prikey');
+            $table->string('proccode')->nullable();
+        });
+    }
+
+    public function test_uncharged_eradm_order_does_not_shadow_charged_adm_order_and_repeat_unserved_adm_order_is_preserved(): void
+    {
+        $user = User::factory()->create(['department' => 'Laboratory']);
+
+        $admEnc = '000031600000000005476611/27/202612:15:00';
+        $erEnc = '000031600000000005476611/27/202612:06:48';
+        $hpercode = '000000000054766';
+
+        ClearanceTransaction::create([
+            'enccode' => $admEnc,
+            'hospital_number' => $hpercode,
+            'patient_name' => 'VILLACOTE, LOVELYN',
+            'room_ward' => 'OB Ward',
+            'overall_status' => 'Routing in Progress',
+        ]);
+
+        $db = DB::connection('ihomis');
+        $db->table('henctr')->insert([
+            ['enccode' => $erEnc, 'hpercode' => $hpercode, 'encdate' => '2026-11-27 12:06:48', 'toecode' => 'ERADM', 'encstat' => 'I'],
+            ['enccode' => $admEnc, 'hpercode' => $hpercode, 'encdate' => '2026-11-27 12:15:00', 'toecode' => 'ADM', 'encstat' => 'A'],
+        ]);
+        $db->table('hadmlog')->insert([
+            'enccode' => $admEnc,
+            'hpercode' => $hpercode,
+            'admdate' => '2026-11-27 12:15:00',
+            'disdate' => null,
+        ]);
+        $db->table('hprocm')->insert([
+            ['proccode' => 'LAB537', 'procdesc' => 'URINALYSIS (0154)'],
+            ['proccode' => 'LABOR00486', 'procdesc' => 'CBC (CONSIGNMENT)'],
+            ['proccode' => 'LAB999', 'procdesc' => 'SERUM ELECTROLYTES'],
+        ]);
+
+        $db->table('hdocord')->insert([
+            // Uncharged ERADM order (should be skipped for admitted Ward patient)
+            ['enccode' => $erEnc, 'dodate' => '2026-11-27 13:27:31', 'orcode' => 'LABOR', 'proccode' => 'LAB537', 'pcchrgcod' => null, 'estatus' => 'U', 'ordcon' => 'NEWOR', 'orderupd' => 'ACTIV'],
+            // Charged, served ADM order
+            ['enccode' => $admEnc, 'dodate' => '2026-11-27 16:34:28', 'orcode' => 'LABOR', 'proccode' => 'LAB537', 'pcchrgcod' => 'L26-025778', 'estatus' => 'S', 'ordcon' => 'NEWOR', 'orderupd' => 'ACTIV'],
+            // Repeat ADM order: older served, newer unserved -> must remain UNSERVED
+            ['enccode' => $admEnc, 'dodate' => '2026-11-27 12:23:38', 'orcode' => 'LABO2', 'proccode' => 'LABOR00486', 'pcchrgcod' => 'L26-025758', 'estatus' => 'S', 'ordcon' => 'NEWOR', 'orderupd' => 'ACTIV'],
+            ['enccode' => $admEnc, 'dodate' => '2026-11-28 08:00:00', 'orcode' => 'LABO2', 'proccode' => 'LABOR00486', 'pcchrgcod' => null, 'estatus' => 'U', 'ordcon' => 'NEWOR', 'orderupd' => 'ACTIV'],
+            // Charged ERADM order that is still unserved -> must remain UNSERVED
+            ['enccode' => $erEnc, 'dodate' => '2026-11-27 12:10:00', 'orcode' => 'LABOR', 'proccode' => 'LAB999', 'pcchrgcod' => 'L26-025700', 'estatus' => 'U', 'ordcon' => 'NEWOR', 'orderupd' => 'ACTIV'],
+            // Cancelled order -> must be excluded
+            ['enccode' => $admEnc, 'dodate' => '2026-11-27 15:00:00', 'orcode' => 'LABOR', 'proccode' => 'LAB999', 'pcchrgcod' => null, 'estatus' => 'C', 'ordcon' => 'CANOR', 'orderupd' => 'INACT'],
+        ]);
+
+        $response = $this->actingAs($user)
+            ->getJson('/clearance-data/fetch?enccode=' . urlencode($admEnc));
+
+        $response->assertOk();
+        $labOrders = collect($response->json('labOrders'))->keyBy('item_description');
+
+        $this->assertEquals('S', $labOrders['URINALYSIS (0154)']['status']);
+        $this->assertEquals('U', $labOrders['CBC (CONSIGNMENT)']['status']);
+        $this->assertEquals('U', $labOrders['SERUM ELECTROLYTES']['status']);
+        $this->assertCount(3, $labOrders);
+    }
+
+    public function test_charge_classification_and_partial_pharmacy_status_work_correctly(): void
+    {
+        $user = User::factory()->create(['department' => 'Pharmacy']);
+        $enc = 'ENC-PHARMA-001';
+        $hpercode = '000000000099901';
+
+        ClearanceTransaction::create([
+            'enccode' => $enc,
+            'hospital_number' => $hpercode,
+            'patient_name' => 'TEST, PATIENT',
+            'room_ward' => 'Medical Ward',
+            'overall_status' => 'Routing in Progress',
+        ]);
+
+        $db = DB::connection('ihomis');
+        $db->table('henctr')->insert([
+            'enccode' => $enc,
+            'hpercode' => $hpercode,
+            'encdate' => '2026-12-01 08:00:00',
+            'toecode' => 'ADM',
+            'encstat' => 'A',
+        ]);
+        $db->table('hadmlog')->insert([
+            'enccode' => $enc,
+            'hpercode' => $hpercode,
+            'admdate' => '2026-12-01 08:00:00',
+            'disdate' => null,
+        ]);
+
+        $db->table('hdmhdr')->insert([
+            ['dmdcomb' => 'DRUG01', 'dmdctr' => '01', 'grpcode' => 'G1', 'brandname' => 'AMOXICILLIN'],
+            ['dmdcomb' => 'DRUG02', 'dmdctr' => '01', 'grpcode' => 'G1', 'brandname' => 'PARACETAMOL'],
+            ['dmdcomb' => 'DRUG03', 'dmdctr' => '01', 'grpcode' => 'G1', 'brandname' => 'CANCELLED MED'],
+        ]);
+
+        $db->table('hrxo')->insert([
+            ['enccode' => $enc, 'dodate' => '2026-12-01 09:00:00', 'dmdcomb' => 'DRUG01', 'estatus' => 'P', 'rxostatus' => 'A', 'qtybal' => 2, 'qtyissued' => 1, 'ordcon' => 'NEWOR', 'orderupd' => 'ACTIV'],
+            ['enccode' => $enc, 'dodate' => '2026-12-01 09:05:00', 'dmdcomb' => 'DRUG02', 'estatus' => 'S', 'rxostatus' => 'A', 'qtybal' => 0, 'qtyissued' => 3, 'ordcon' => 'SERV', 'orderupd' => 'ACTIV'],
+            ['enccode' => $enc, 'dodate' => '2026-12-01 09:10:00', 'dmdcomb' => 'DRUG03', 'estatus' => 'U', 'rxostatus' => 'A', 'qtybal' => 1, 'qtyissued' => 0, 'ordcon' => 'CANOR', 'orderupd' => 'INACT'],
+        ]);
+
+        $db->table('hcharge')->insert([
+            ['chrgcode' => 'DRUM1', 'chrgdesc' => 'Oxygen (Consignment)'],
+            ['chrgcode' => 'MISC', 'chrgdesc' => 'Miscellaneous'],
+            ['chrgcode' => 'DRUMF', 'chrgdesc' => 'Medical Supplies (Consignment)'],
+            ['chrgcode' => 'DRUME', 'chrgdesc' => 'Drugs and Medicine'],
+        ]);
+
+        $db->table('hpatchrg')->insert([
+            ['enccode' => $enc, 'pcchrgdte' => '2026-12-01 10:00:00', 'chargcode' => 'DRUM1', 'itemcode' => '018250 0003', 'pcstat' => 'A', 'deleted_at' => null],
+            ['enccode' => $enc, 'pcchrgdte' => '2026-12-01 10:01:00', 'chargcode' => 'MISC', 'itemcode' => 'ERFEE', 'pcstat' => 'A', 'deleted_at' => null],
+            ['enccode' => $enc, 'pcchrgdte' => '2026-12-01 10:02:00', 'chargcode' => 'DRUMF', 'itemcode' => 'SUP001', 'pcstat' => 'A', 'deleted_at' => null],
+            ['enccode' => $enc, 'pcchrgdte' => '2026-12-01 10:03:00', 'chargcode' => 'DRUME', 'itemcode' => 'DRUG02', 'pcstat' => 'A', 'deleted_at' => null],
+            ['enccode' => $enc, 'pcchrgdte' => '2026-12-01 10:04:00', 'chargcode' => 'DRUME', 'itemcode' => 'DRUG01', 'pcstat' => 'V', 'deleted_at' => null],
+        ]);
+
+        $response = $this->actingAs($user)
+            ->getJson('/clearance-data/fetch?enccode=' . urlencode($enc))
+            ->assertOk();
+
+        $pharma = $response->json('pharmacyOrders');
+        $cardio = $response->json('cardioOrders');
+        $csr = $response->json('csrOrders');
+
+        $this->assertCount(3, $pharma);
+        $this->assertEquals('P', $pharma[1]['status']);
+        $this->assertStringContainsString('(PARTIAL)', $pharma[1]['item_description']);
+        $this->assertEquals('S', $pharma[0]['status']);
+
+        $pharmaDescs = array_column($pharma, 'item_description');
+        $this->assertFalse(collect($pharmaDescs)->contains(fn ($d) => str_contains($d, 'OXYGEN')));
+        $this->assertFalse(collect($pharmaDescs)->contains(fn ($d) => str_contains($d, 'ERFEE')));
+        $this->assertFalse(collect($pharmaDescs)->contains(fn ($d) => str_contains($d, 'CANCELLED')));
+
+        $this->assertCount(1, $cardio);
+        $this->assertStringContainsString('OXYGEN', $cardio[0]['item_description']);
+
+        $this->assertCount(1, $csr);
+        $this->assertStringContainsString('SUP001', $csr[0]['item_description']);
+    }
+
+    public function test_post_clearance_unserved_order_reopens_patient_into_pending_queue(): void
+    {
+        $pharmaUser = User::factory()->create(['department' => 'Pharmacy']);
+        $enc = 'ENC-POST-001';
+        $hpercode = '000000000099902';
+
+        ClearanceTransaction::create([
+            'enccode' => $enc,
+            'hospital_number' => $hpercode,
+            'patient_name' => 'BERNABE, SOFIA',
+            'room_ward' => 'OB Ward',
+            'overall_status' => 'Routing in Progress',
+        ]);
+
+        $log = ClearanceLog::create([
+            'enccode' => $enc,
+            'department' => 'Pharmacy',
+            'user_id' => $pharmaUser->id,
+        ]);
+        $log->created_at = now('Asia/Manila')->subHour();
+        $log->save();
+
+        $db = DB::connection('ihomis');
+        $db->table('henctr')->insert([
+            'enccode' => $enc,
+            'hpercode' => $hpercode,
+            'encdate' => now('Asia/Manila')->subHours(5)->format('Y-m-d H:i:s'),
+            'toecode' => 'ADM',
+            'encstat' => 'A',
+        ]);
+        $db->table('hadmlog')->insert([
+            'enccode' => $enc,
+            'hpercode' => $hpercode,
+            'admdate' => now('Asia/Manila')->subHours(5)->format('Y-m-d H:i:s'),
+            'disdate' => null,
+        ]);
+        $db->table('hdmhdr')->insert([
+            'dmdcomb' => 'PYTO01',
+            'dmdctr' => '01',
+            'grpcode' => 'G1',
+            'brandname' => 'PYTOCARE(UNIQURE)',
+        ]);
+        $db->table('hrxo')->insert([
+            'enccode' => $enc,
+            'dodate' => now('Asia/Manila')->subMinutes(10)->format('Y-m-d H:i:s'),
+            'dmdcomb' => 'PYTO01',
+            'estatus' => 'U',
+            'rxostatus' => 'A',
+            'qtybal' => 1,
+            'qtyissued' => 0,
+            'ordcon' => 'NEWOR',
+            'orderupd' => '',
+        ]);
+
+        $this->actingAs($pharmaUser)
+            ->get('/')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Dashboard/CostCenter')
+                ->has('pendingPatients', 1)
+                ->where('pendingPatients.0.enccode', $enc)
+                ->has('historyPatients', 0)
+            );
+
+        $this->assertDatabaseMissing('clearance_logs', [
+            'enccode' => $enc,
+            'department' => 'Pharmacy',
+        ]);
+    }
+}

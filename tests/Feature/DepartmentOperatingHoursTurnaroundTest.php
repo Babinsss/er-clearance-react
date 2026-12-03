@@ -26,8 +26,8 @@ class DepartmentOperatingHoursTurnaroundTest extends TestCase
     {
         $cacDept = Department::where('name', 'Credit and Collection')->firstOrFail();
         $this->assertFalse($cacDept->is_24_7);
-        $this->assertSame('07:00', $cacDept->open_time);
-        $this->assertSame('18:30', $cacDept->close_time);
+        $this->assertSame('08:00', $cacDept->open_time);
+        $this->assertSame('17:00', $cacDept->close_time);
 
         Department::updateOrCreate(
             ['name' => 'Pharmacy'],
@@ -36,24 +36,24 @@ class DepartmentOperatingHoursTurnaroundTest extends TestCase
 
         $service = new DepartmentOperatingHours();
 
-        // OB Ward routes at 11:00 PM; CAC opens at 7:00 AM and clears at 7:12 AM
+        // OB Ward routes at 11:00 PM; CAC opens at 8:00 AM and clears at 8:12 AM
         $routedAt = Carbon::create(2026, 11, 23, 23, 0, 0, 'Asia/Manila');
-        $clearedAt = Carbon::create(2026, 11, 24, 7, 12, 0, 'Asia/Manila');
+        $clearedAt = Carbon::create(2026, 11, 24, 8, 12, 0, 'Asia/Manila');
 
         $cacMetrics = $service->calculateMetrics('Credit and Collection', $routedAt, $clearedAt);
         $this->assertSame(12 * 60, $cacMetrics['effective_seconds']);
-        $this->assertSame((8 * 3600) + (12 * 60), $cacMetrics['wall_seconds']);
+        $this->assertSame((9 * 3600) + (12 * 60), $cacMetrics['wall_seconds']);
         $this->assertFalse($cacMetrics['is_24_7']);
         $this->assertFalse($cacMetrics['off_hours_cleared']);
 
         // 24/7 Pharmacy still records full elapsed time
         $pharmaMetrics = $service->calculateMetrics('Pharmacy', $routedAt, $clearedAt);
-        $this->assertSame((8 * 3600) + (12 * 60), $pharmaMetrics['effective_seconds']);
+        $this->assertSame((9 * 3600) + (12 * 60), $pharmaMetrics['effective_seconds']);
         $this->assertTrue($pharmaMetrics['is_24_7']);
 
-        // Late afternoon routing (6:20 PM -> 7:10 AM next day) = 10m + 10m = 20m
-        $lateRouted = Carbon::create(2026, 11, 23, 18, 20, 0, 'Asia/Manila');
-        $morningCleared = Carbon::create(2026, 11, 24, 7, 10, 0, 'Asia/Manila');
+        // Late afternoon routing (4:50 PM -> 8:10 AM next day) = 10m + 10m = 20m
+        $lateRouted = Carbon::create(2026, 11, 23, 16, 50, 0, 'Asia/Manila');
+        $morningCleared = Carbon::create(2026, 11, 24, 8, 10, 0, 'Asia/Manila');
         $this->assertSame(
             20 * 60,
             $service->calculateEffectiveSeconds('Credit and Collection', $lateRouted, $morningCleared)
@@ -64,7 +64,7 @@ class DepartmentOperatingHoursTurnaroundTest extends TestCase
     {
         Department::updateOrCreate(
             ['name' => 'Credit and Collection'],
-            ['category' => 'Cost Center', 'is_24_7' => false, 'open_time' => '07:00', 'close_time' => '18:30']
+            ['category' => 'Cost Center', 'is_24_7' => false, 'open_time' => '08:00', 'close_time' => '17:00']
         );
         Department::updateOrCreate(
             ['name' => 'Pharmacy'],
@@ -74,9 +74,9 @@ class DepartmentOperatingHoursTurnaroundTest extends TestCase
         $billingUser = User::factory()->create(['department' => 'Billing & Claims']);
         $cacUser = User::factory()->create(['department' => 'Credit and Collection', 'name' => 'CAC Staff']);
 
-        // 1) Completed clearance: OB Ward routed at 11:00 PM, CAC cleared at 7:12 AM (12m active, 8h 12m wall)
+        // 1) Completed clearance: OB Ward routed at 11:00 PM, CAC cleared at 8:12 AM (12m active, 9h 12m wall)
         $routedNight = Carbon::create(2026, 11, 23, 23, 0, 0, 'Asia/Manila');
-        $clearedMorning = Carbon::create(2026, 11, 24, 7, 12, 0, 'Asia/Manila');
+        $clearedMorning = Carbon::create(2026, 11, 24, 8, 12, 0, 'Asia/Manila');
 
         $txCompleted = ClearanceTransaction::create([
             'enccode' => 'ENC-CAC-HIST-01',
@@ -171,7 +171,7 @@ class DepartmentOperatingHoursTurnaroundTest extends TestCase
         $this->assertSame(0, $cacStation['waiting_minutes']);
         $this->assertSame(3 * 3600, $cacStation['wall_waiting_seconds']);
         $this->assertFalse($cacStation['is_department_open']);
-        $this->assertSame('Opens 7:00 AM', $cacStation['next_open_label']);
+        $this->assertSame('Opens 8:00 AM', $cacStation['next_open_label']);
 
         $pharmaStation = $stations->firstWhere('department', 'Pharmacy');
         $this->assertSame(3 * 3600, $pharmaStation['waiting_seconds']);
@@ -190,14 +190,14 @@ class DepartmentOperatingHoursTurnaroundTest extends TestCase
     {
         Department::updateOrCreate(
             ['name' => 'Credit and Collection'],
-            ['category' => 'Cost Center', 'is_24_7' => false, 'open_time' => '07:00', 'close_time' => '18:30']
+            ['category' => 'Cost Center', 'is_24_7' => false, 'open_time' => '08:00', 'close_time' => '17:00']
         );
 
         $cacUser = User::factory()->create(['department' => 'Credit and Collection', 'name' => 'CAC Officer']);
         $adminUser = User::factory()->create(['department' => 'ICT / Admin']);
 
         $routedAt = Carbon::create(2026, 11, 23, 23, 0, 0, 'Asia/Manila');
-        $clearedAt = Carbon::create(2026, 11, 24, 7, 15, 0, 'Asia/Manila');
+        $clearedAt = Carbon::create(2026, 11, 24, 8, 15, 0, 'Asia/Manila');
 
         $txDone = ClearanceTransaction::create([
             'enccode' => 'ENC-CAC-RPT-01',
@@ -247,12 +247,12 @@ class DepartmentOperatingHoursTurnaroundTest extends TestCase
                 ->component('Dashboard/CostCenter')
                 ->where('departmentSchedule.is_24_7', false)
                 ->where('departmentSchedule.is_open_now', false)
-                ->where('departmentSchedule.next_open_label', 'Opens 7:00 AM')
+                ->where('departmentSchedule.next_open_label', 'Opens 8:00 AM')
                 ->where('pendingPatients.0.effective_waiting_seconds', 0)
                 ->where('pendingPatients.0.effective_waiting_minutes', 0)
             );
 
-        // Printable daily report shows 15m effective turnaround and 8h 15m wall turnaround
+        // Printable daily report shows 15m effective turnaround and 9h 15m wall turnaround
         $this->actingAs($cacUser)
             ->get('/cost-center/reports/print?date=2026-11-24')
             ->assertOk()
@@ -260,7 +260,7 @@ class DepartmentOperatingHoursTurnaroundTest extends TestCase
                 ->component('Dashboard/PrintCostCenterReport')
                 ->where('departmentSchedule.is_24_7', false)
                 ->where('records.0.turnaround_formatted', '15m')
-                ->where('records.0.wall_turnaround_formatted', '8h 15m')
+                ->where('records.0.wall_turnaround_formatted', '9h 15m')
                 ->where('records.0.off_hours_cleared', false)
             );
 

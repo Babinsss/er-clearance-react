@@ -18,6 +18,7 @@ class ClearanceTransaction extends Model
         'disposition',
         'diagnosis',
         'overall_status',
+        'cleared_at',
         'reroute_count',
         'reroute_reason',
         'rerouted_by',
@@ -30,9 +31,13 @@ class ClearanceTransaction extends Model
         'requires_or',
         'requires_nicu',
         'encoded_by',
+        'billing_received_at',
+        'billing_received_by',
     ];
 
     protected $casts = [
+        'cleared_at' => 'datetime',
+        'billing_received_at' => 'datetime',
         'reroute_count' => 'integer',
         'rerouted_at' => 'datetime',
         'is_oecb' => 'boolean',

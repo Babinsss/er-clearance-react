@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Head, router } from '@inertiajs/react';
 import PortalLayout from '@/Layouts/PortalLayout';
 import Modal from '@/Components/Modal';
+import ConfirmDialog from '@/Components/ConfirmDialog';
 import BillingReportsPanel from '@/Components/BillingReportsPanel';
 import HeadBillingMayGoHomePanel from '@/Components/HeadBillingMayGoHomePanel';
 
@@ -21,6 +22,9 @@ export default function Billing({
     canGenerateReports = false,
     canViewMayGoHome = true,
     isBillingHead = false,
+    isQmoUser = false,
+    canClearCacOffHours = false,
+    cacSchedule = null,
     mghActiveCount = 0,
 }) {
     // Top-level Navigation: 'reports' (Head of Billing) | 'may_go_home' | 'routing' | 'ready' | 'archived'
@@ -40,6 +44,46 @@ export default function Billing({
     const [inspectPatient, setInspectPatient] = useState(null);
     const [inspectCostCenter, setInspectCostCenter] = useState(null);
     const [expandedPatients, setExpandedPatients] = useState({});
+    const [cacClearTarget, setCacClearTarget] = useState(null);
+    const [isClearingCac, setIsClearingCac] = useState(false);
+    const [cacToast, setCacToast] = useState(null);
+
+    const activeInspectPatient = useMemo(() => {
+        if (!inspectPatient) return null;
+        return routedPatients.find((p) => p.enccode === inspectPatient.enccode) || inspectPatient;
+    }, [routedPatients, inspectPatient]);
+
+    const executeClearCacOffHours = () => {
+        if (!cacClearTarget) return;
+        setIsClearingCac(true);
+        router.post('/billing/clear-credit', {
+            enccode: cacClearTarget.enccode,
+        }, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setIsClearingCac(false);
+                setCacToast({
+                    isError: false,
+                    message: `Credit and Collection cleared for ${cacClearTarget.patient_name}.`,
+                });
+                if (inspectPatient?.enccode === cacClearTarget.enccode && cacClearTarget.pending_stations <= 1) {
+                    setInspectPatient(null);
+                }
+                setCacClearTarget(null);
+                setTimeout(() => setCacToast(null), 4000);
+            },
+            onError: (errors) => {
+                setIsClearingCac(false);
+                const msg = Object.values(errors || {}).flat().find(Boolean);
+                setCacToast({
+                    isError: true,
+                    message: msg || 'Unable to clear Credit and Collection right now.',
+                });
+                setCacClearTarget(null);
+                setTimeout(() => setCacToast(null), 5000);
+            },
+        });
+    };
 
     const toggleExpandPatient = (patientId) => {
         setExpandedPatients((prev) => ({
@@ -176,7 +220,7 @@ export default function Billing({
             if (isPollingRef.current) return;
             isPollingRef.current = true;
             router.reload({
-                only: ['routedPatients', 'costCenterStats', 'hospitalStats', 'clearedPatients', 'totalArchivedCount'],
+                only: ['routedPatients', 'costCenterStats', 'hospitalStats', 'clearedPatients', 'totalArchivedCount', 'canClearCacOffHours', 'cacSchedule'],
                 preserveScroll: true,
                 preserveState: true,
                 onFinish: () => {
@@ -205,11 +249,11 @@ export default function Billing({
 
     // Audio alert whenever a newly cleared patient becomes ready for F07 printing
     useEffect(() => {
-        if (clearedPatients.length > previousClearedCount.current && soundEnabled) {
+        if (!isQmoUser && clearedPatients.length > previousClearedCount.current && soundEnabled) {
             new Audio('/sounds/notif.wav').play().catch(() => {});
         }
         previousClearedCount.current = clearedPatients.length;
-    }, [clearedPatients.length, soundEnabled]);
+    }, [clearedPatients.length, soundEnabled, isQmoUser]);
 
     // 2. SERVER-SIDE SEARCH FOR ARCHIVES:
     useEffect(() => {
@@ -367,7 +411,19 @@ export default function Billing({
             </div>
 
             <div className="col-span-3 flex flex-wrap justify-end gap-2 pr-2">
-                {activeTab === 'ready' ? (
+                {isQmoUser ? (
+                    <div className="text-right">
+                        <span className="inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                            {activeTab === 'ready' ? 'Ready (Read-Only)' : 'Archived (Read-Only)'}
+                        </span>
+                        {activeTab === 'archived' && patient.billing_received_at && (
+                            <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                                Printed {new Date(patient.billing_received_at).toLocaleString('en-US', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                                {patient.billing_received_by ? ` · ${patient.billing_received_by}` : ''}
+                            </div>
+                        )}
+                    </div>
+                ) : activeTab === 'ready' ? (
                     awaitingArchiveConfirm === patient.enccode ? (
                         <>
                             <button
@@ -436,7 +492,7 @@ export default function Billing({
 
     return (
         <PortalLayout>
-            <Head title={isBillingHead ? 'Head of Billing & Claims Portal' : 'Billing & Claims Portal'} />
+            <Head title={isQmoUser ? 'Quality Management Office Portal' : (isBillingHead ? 'Head of Billing & Claims Portal' : 'Billing & Claims Portal')} />
             
             <div className="flex flex-col lg:flex-row gap-6 w-full p-4 sm:p-6 bg-slate-100 min-h-[calc(100vh-64px)] font-sans">
                 
@@ -445,10 +501,10 @@ export default function Billing({
                     <div className="mb-5 px-1 pt-1 flex justify-between items-start border-b border-slate-100 pb-4">
                         <div>
                             <h2 className="text-lg font-extrabold text-slate-900 leading-snug tracking-tight">
-                                {isBillingHead ? 'Head of Billing & Claims' : 'Billing & Claims'}
+                                {isQmoUser ? 'Quality Management Office' : (isBillingHead ? 'Head of Billing & Claims' : 'Billing & Claims')}
                             </h2>
                             <p className="text-xs text-slate-500 font-medium mt-0.5">
-                                {isBillingHead ? 'Reports & clearance oversight' : 'Finalization & F07 queue'}
+                                {isQmoUser ? 'Turnaround & audit (Read-only)' : (isBillingHead ? 'Reports & clearance oversight' : 'Finalization & F07 queue')}
                             </p>
                         </div>
                         <button 
@@ -495,56 +551,60 @@ export default function Billing({
                         </button>
 
                         {/* 2. READY FOR PRINT TAB */}
-                        <button 
-                            type="button"
-                            onClick={() => setActiveTab('ready')} 
-                            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all border ${
-                                activeTab === 'ready' 
-                                    ? 'bg-teal-50 text-teal-900 border-teal-200 shadow-sm' 
-                                    : 'text-slate-600 hover:bg-slate-50 border-transparent'
-                            }`}
-                        >
-                            <div className="flex items-center space-x-2.5">
-                                <span className={`p-1.5 rounded-lg ${activeTab === 'ready' ? 'bg-teal-100 text-teal-700' : 'bg-slate-100 text-slate-500'}`}>
-                                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
-                                </span>
-                                <div className="text-left">
-                                    <span className="block font-bold">Ready for Print</span>
-                                    <span className={`text-[11px] font-normal ${activeTab === 'ready' ? 'text-teal-800/80' : 'text-slate-500'}`}>Fully cleared queue</span>
+                        {!isQmoUser && (
+                            <button 
+                                type="button"
+                                onClick={() => setActiveTab('ready')} 
+                                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all border ${
+                                    activeTab === 'ready' 
+                                        ? 'bg-teal-50 text-teal-900 border-teal-200 shadow-sm' 
+                                        : 'text-slate-600 hover:bg-slate-50 border-transparent'
+                                }`}
+                            >
+                                <div className="flex items-center space-x-2.5">
+                                    <span className={`p-1.5 rounded-lg ${activeTab === 'ready' ? 'bg-teal-100 text-teal-700' : 'bg-slate-100 text-slate-500'}`}>
+                                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                                    </span>
+                                    <div className="text-left">
+                                        <span className="block font-bold">Ready for Print</span>
+                                        <span className={`text-[11px] font-normal ${activeTab === 'ready' ? 'text-teal-800/80' : 'text-slate-500'}`}>Fully cleared queue</span>
+                                    </div>
                                 </div>
-                            </div>
-                            {clearedPatients.length > 0 && (
-                                <span className="bg-teal-600 text-white text-[11px] px-2 py-0.5 rounded-full font-mono tabular-nums font-bold">
-                                    {clearedPatients.length}
-                                </span>
-                            )}
-                        </button>
+                                {clearedPatients.length > 0 && (
+                                    <span className="bg-teal-600 text-white text-[11px] px-2 py-0.5 rounded-full font-mono tabular-nums font-bold">
+                                        {clearedPatients.length}
+                                    </span>
+                                )}
+                            </button>
+                        )}
 
                         {/* 3. PRINTED ARCHIVES TAB */}
-                        <button 
-                            type="button"
-                            onClick={() => setActiveTab('archived')} 
-                            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all border ${
-                                activeTab === 'archived' 
-                                    ? 'bg-slate-100 text-slate-900 border-slate-300 shadow-sm' 
-                                    : 'text-slate-600 hover:bg-slate-50 border-transparent'
-                            }`}
-                        >
-                            <div className="flex items-center space-x-2.5">
-                                <span className={`p-1.5 rounded-lg ${activeTab === 'archived' ? 'bg-slate-200 text-slate-800' : 'bg-slate-100 text-slate-500'}`}>
-                                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4"></path></svg>
-                                </span>
-                                <div className="text-left">
-                                    <span className="block font-bold">Printed Archives</span>
-                                    <span className="text-[11px] text-slate-500 font-normal">Finalized masterlist</span>
+                        {!isQmoUser && (
+                            <button 
+                                type="button"
+                                onClick={() => setActiveTab('archived')} 
+                                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all border ${
+                                    activeTab === 'archived' 
+                                        ? 'bg-slate-100 text-slate-900 border-slate-300 shadow-sm' 
+                                        : 'text-slate-600 hover:bg-slate-50 border-transparent'
+                                }`}
+                            >
+                                <div className="flex items-center space-x-2.5">
+                                    <span className={`p-1.5 rounded-lg ${activeTab === 'archived' ? 'bg-slate-200 text-slate-800' : 'bg-slate-100 text-slate-500'}`}>
+                                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4"></path></svg>
+                                    </span>
+                                    <div className="text-left">
+                                        <span className="block font-bold">Printed Archives</span>
+                                        <span className="text-[11px] text-slate-500 font-normal">Finalized masterlist</span>
+                                    </div>
                                 </div>
-                            </div>
-                            {totalArchivedCount > 0 && (
-                                <span className="bg-slate-600 text-white text-[11px] px-2 py-0.5 rounded-full font-mono tabular-nums font-bold">
-                                    {totalArchivedCount.toLocaleString()}
-                                </span>
-                            )}
-                        </button>
+                                {totalArchivedCount > 0 && (
+                                    <span className="bg-slate-600 text-white text-[11px] px-2 py-0.5 rounded-full font-mono tabular-nums font-bold">
+                                        {totalArchivedCount.toLocaleString()}
+                                    </span>
+                                )}
+                            </button>
+                        )}
 
                         {/* 4. ROUTED REPORTS TAB (HEAD OF BILLING & CLAIMS / ADMIN) */}
                         {canGenerateReports && (
@@ -1053,6 +1113,15 @@ export default function Billing({
                                                                                                 ? `Note: ${st.pending_remark.remarks}`
                                                                                                 : (isClosedSchedule ? `SLA paused (${st.hours_label})` : 'Pending clearance'))}
                                                                                     </div>
+                                                                                    {canClearCacOffHours && !isCleared && st.department === 'Credit and Collection' && (
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            onClick={() => setCacClearTarget(patient)}
+                                                                                            className="mt-1.5 inline-flex items-center px-2 py-1 rounded bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-bold shadow-sm transition-colors"
+                                                                                        >
+                                                                                            Clear CAC (Off-Hours)
+                                                                                        </button>
+                                                                                    )}
                                                                                 </div>
                                                                                 <span
                                                                                     title={badgeTitle}
@@ -1251,7 +1320,7 @@ export default function Billing({
                     {/* ========================================================================= */}
                     {/* TAB 2: READY FOR PRINT & ARCHIVED (ORIGINAL BILLING VIEWS)               */}
                     {/* ========================================================================= */}
-                    {(activeTab === 'ready' || activeTab === 'archived') && (
+                    {!isQmoUser && (activeTab === 'ready' || activeTab === 'archived') && (
                         <div className="flex-1 flex flex-col overflow-hidden">
                             
                             {/* Header */}
@@ -1457,7 +1526,7 @@ export default function Billing({
                                 )}
                                 
                                 {/* SAFE FETCH URL ENCODING FOR IFRAME */}
-                                {printingEncounter && (
+                                {!isQmoUser && printingEncounter && (
                                     <iframe 
                                         key={`${printingEncounter}-${printSequence}`}
                                         src={`/print-clearance/document?enccode=${encodeURIComponent(printingEncounter)}`} 
@@ -1590,12 +1659,12 @@ export default function Billing({
             {/* MODAL 1: PATIENT CLEARANCE TIMELINE & COST CENTER BREAKDOWN               */}
             {/* ========================================================================= */}
             <Modal
-                show={Boolean(inspectPatient)}
+                show={Boolean(activeInspectPatient)}
                 onClose={() => setInspectPatient(null)}
                 maxWidth="2xl"
                 panelClassName="rounded-2xl border border-slate-200 max-h-[90vh] flex flex-col"
             >
-                {inspectPatient && (
+                {activeInspectPatient && (
                     <>
                         {/* Modal Header */}
                         <div className="p-6 bg-slate-50 border-b border-slate-200 flex justify-between items-start shrink-0">
@@ -1604,38 +1673,38 @@ export default function Billing({
                                     Patient Clearance Timeline
                                 </span>
                                 <h3 className="text-xl font-extrabold text-slate-800">
-                                    {inspectPatient.patient_name}
+                                    {activeInspectPatient.patient_name}
                                 </h3>
                                 <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-slate-500">
-                                    <span>Hosp #: <strong className="text-slate-700 font-mono">{inspectPatient.hospital_number}</strong></span>
+                                    <span>Hosp #: <strong className="text-slate-700 font-mono">{activeInspectPatient.hospital_number}</strong></span>
                                     <span>•</span>
-                                    <span>Originating Ward: <strong className="text-slate-700">{inspectPatient.room_ward}</strong></span>
-                                    {inspectPatient.encoded_by && (
+                                    <span>Originating Ward: <strong className="text-slate-700">{activeInspectPatient.room_ward}</strong></span>
+                                    {activeInspectPatient.encoded_by && (
                                         <>
                                             <span>•</span>
-                                            <span>Routed By: <strong className="text-slate-700">{inspectPatient.encoded_by}</strong></span>
+                                            <span>Routed By: <strong className="text-slate-700">{activeInspectPatient.encoded_by}</strong></span>
                                         </>
                                     )}
                                 </div>
-                                {inspectPatient.diagnosis && (
+                                {activeInspectPatient.diagnosis && (
                                     <div className="mt-2 text-xs text-slate-700 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5">
                                         <span className="font-bold text-slate-500 uppercase tracking-wide mr-1.5">Diagnosis:</span>
-                                        <span className="font-semibold text-slate-800">{inspectPatient.diagnosis}</span>
+                                        <span className="font-semibold text-slate-800">{activeInspectPatient.diagnosis}</span>
                                     </div>
                                 )}
-                                {!inspectPatient.is_oecb && inspectPatient.is_for_procedure && (
+                                {!activeInspectPatient.is_oecb && activeInspectPatient.is_for_procedure && (
                                     <div className="mt-2 text-xs text-indigo-950 bg-indigo-50 border border-indigo-200 rounded-lg px-2.5 py-1.5">
                                         <span className="font-bold uppercase tracking-wide mr-1.5">Non-OECB Procedure:</span>
-                                        <span className="font-semibold">{inspectPatient.procedure_type || 'Unspecified'}</span>
+                                        <span className="font-semibold">{activeInspectPatient.procedure_type || 'Unspecified'}</span>
                                     </div>
                                 )}
-                                {Number(inspectPatient.reroute_count) > 0 && (
+                                {Number(activeInspectPatient.reroute_count) > 0 && (
                                     <div className="mt-2 text-xs text-amber-950 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
                                         <span className="font-bold uppercase tracking-wide mr-1.5">
-                                            Re-routed{Number(inspectPatient.reroute_count) > 1 ? ` (×${inspectPatient.reroute_count})` : ''}:
+                                            Re-routed{Number(activeInspectPatient.reroute_count) > 1 ? ` (×${activeInspectPatient.reroute_count})` : ''}:
                                         </span>
                                         <span className="font-semibold">
-                                            {inspectPatient.reroute_reason || 'Returned for re-verification'}
+                                            {activeInspectPatient.reroute_reason || 'Returned for re-verification'}
                                         </span>
                                     </div>
                                 )}
@@ -1658,23 +1727,23 @@ export default function Billing({
                                 <div>
                                     <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Routed Time</div>
                                     <div className="text-sm font-extrabold text-slate-800 mt-0.5">
-                                        {new Date(inspectPatient.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                        {new Date(activeInspectPatient.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                                     </div>
-                                    <div className="text-[11px] text-slate-500 font-medium">{new Date(inspectPatient.created_at).toLocaleDateString([], { month: 'short', day: 'numeric' })}</div>
+                                    <div className="text-[11px] text-slate-500 font-medium">{new Date(activeInspectPatient.created_at).toLocaleDateString([], { month: 'short', day: 'numeric' })}</div>
                                 </div>
                                 <div>
                                     <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Total Elapsed</div>
                                     <div className="text-sm font-extrabold text-amber-700 mt-0.5">
-                                        {inspectPatient.elapsed_formatted || '0m'}
+                                        {activeInspectPatient.elapsed_formatted || '0m'}
                                     </div>
                                     <div className="text-[11px] text-slate-500 font-medium">In routing queue</div>
                                 </div>
                                 <div>
                                     <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Stations Cleared</div>
                                     <div className="text-sm font-extrabold text-emerald-700 mt-0.5">
-                                        {inspectPatient.cleared_stations} / {inspectPatient.total_stations}
+                                        {activeInspectPatient.cleared_stations} / {activeInspectPatient.total_stations}
                                     </div>
-                                    <div className="text-[11px] text-slate-500 font-medium">{inspectPatient.progress_percent}% completed</div>
+                                    <div className="text-[11px] text-slate-500 font-medium">{activeInspectPatient.progress_percent}% completed</div>
                                 </div>
                             </div>
 
@@ -1695,8 +1764,9 @@ export default function Billing({
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-slate-100">
-                                            {(inspectPatient.stations || []).map((st, i) => {
+                                            {(activeInspectPatient.stations || []).map((st, i) => {
                                                 const isCleared = st.status === 'Cleared';
+                                                const canClearThisCac = canClearCacOffHours && !isCleared && st.department === 'Credit and Collection';
                                                 return (
                                                     <tr key={i} className="hover:bg-slate-50/70 transition-colors">
                                                         <td className="p-3 pl-4 font-bold text-slate-800">
@@ -1751,7 +1821,17 @@ export default function Billing({
                                                                 : '—'}
                                                         </td>
                                                         <td className="p-3 pr-4 text-slate-600 font-medium">
-                                                            {st.cleared_by || '—'}
+                                                            {canClearThisCac ? (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setCacClearTarget(activeInspectPatient)}
+                                                                    className="inline-flex items-center px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-bold shadow-sm transition-colors"
+                                                                >
+                                                                    Clear CAC (Off-Hours)
+                                                                </button>
+                                                            ) : (
+                                                                st.cleared_by || '—'
+                                                            )}
                                                         </td>
                                                     </tr>
                                                 );
@@ -1974,6 +2054,36 @@ export default function Billing({
                     </>
                 )}
             </Modal>
+
+            <ConfirmDialog
+                show={Boolean(cacClearTarget)}
+                onClose={() => { if (!isClearingCac) setCacClearTarget(null); }}
+                onConfirm={executeClearCacOffHours}
+                title="Clear Credit & Collection (Off-Hours)"
+                message={`Clear Credit and Collection for ${cacClearTarget?.patient_name || 'this patient'} (${cacClearTarget?.room_ward || ''}) while CAC is closed (${cacSchedule?.next_open_label || 'Weekends / 5:00 PM – 8:00 AM'})? Your name will be recorded as the clearing staff.`}
+                confirmLabel="Yes, Clear Credit & Collection"
+                tone="teal"
+                loading={isClearingCac}
+            />
+
+            {cacToast && (
+                <div
+                    role={cacToast.isError ? 'alert' : 'status'}
+                    className={`fixed top-6 right-6 z-[300] flex items-center text-white px-5 py-3.5 rounded-xl shadow-2xl ${
+                        cacToast.isError ? 'bg-rose-600' : 'bg-teal-600'
+                    }`}
+                >
+                    <span className="font-bold text-sm">{cacToast.message}</span>
+                    <button
+                        type="button"
+                        aria-label="Dismiss notification"
+                        onClick={() => setCacToast(null)}
+                        className="ml-4 text-white/80 hover:text-white"
+                    >
+                        ✕
+                    </button>
+                </div>
+            )}
 
         </PortalLayout>
     );

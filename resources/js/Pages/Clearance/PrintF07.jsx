@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { Head, usePage } from '@inertiajs/react';
+import { isErWard, parseArrivalDate } from '@/utils/clearanceRouting';
 
 export default function PrintF07({ transaction = {}, logs = [] }) {
     const { auth } = usePage().props;
@@ -255,9 +256,30 @@ export default function PrintF07({ transaction = {}, logs = [] }) {
                         
                         <div className="flex items-end mb-3 gap-6">
                             <div className="flex flex-1 items-end">
-                                <span className="mr-2 whitespace-nowrap">Date & Time of Arrival:</span>
+                                <span className="mr-2 whitespace-nowrap">
+                                    {isErWard(transaction?.room_ward) ? 'Date & Time of Arrival:' : 'Date Admitted:'}
+                                </span>
                                 <span className="border-b border-black flex-grow px-2 font-bold text-center text-[12px] tracking-wide">
-                                    {transaction?.arrival_datetime ? new Date(transaction.arrival_datetime).toLocaleString('en-US', { timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute:'2-digit' }) : ''}
+                                    {(() => {
+                                        const parsed = parseArrivalDate(transaction?.arrival_datetime);
+                                        if (!parsed) return '';
+                                        if (isErWard(transaction?.room_ward)) {
+                                            return parsed.toLocaleString('en-US', {
+                                                timeZone: 'Asia/Manila',
+                                                year: 'numeric',
+                                                month: '2-digit',
+                                                day: '2-digit',
+                                                hour: '2-digit',
+                                                minute: '2-digit',
+                                            });
+                                        }
+                                        return parsed.toLocaleDateString('en-US', {
+                                            timeZone: 'Asia/Manila',
+                                            year: 'numeric',
+                                            month: '2-digit',
+                                            day: '2-digit',
+                                        });
+                                    })()}
                                 </span>
                             </div>
                             <div className="flex w-1/3 items-end">

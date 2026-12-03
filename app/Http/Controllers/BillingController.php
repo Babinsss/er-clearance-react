@@ -522,6 +522,8 @@ class BillingController extends Controller
             return $paginator;
         };
 
+        $isQmoUser = self::isQualityManagement($request->user());
+
         return Inertia::render('Dashboard/Billing', [
             'routedPatients' => $formattedRouted->values(),
             'costCenterStats' => $costCenterStats,
@@ -529,32 +531,121 @@ class BillingController extends Controller
             'wards' => $wards,
             'costCentersList' => self::$costCenters,
 
-            'clearedPatients' => fn() => ClearanceTransaction::where('overall_status', 'Cleared')
-                ->orderBy('updated_at', 'desc')
-                ->get(),
+            'clearedPatients' => fn() => $isQmoUser
+                ? []
+                : ClearanceTransaction::where('overall_status', 'Cleared')
+                    ->orderBy('updated_at', 'desc')
+                    ->get(),
 
-            'archivedPatients' => fn() => $getArchivePaginator()->items(),
+            'archivedPatients' => fn() => $isQmoUser ? [] : $getArchivePaginator()->items(),
 
-            'archivePagination' => fn() => [
-                'current_page' => $getArchivePaginator()->currentPage(),
-                'last_page' => $getArchivePaginator()->lastPage(),
-                'per_page' => $getArchivePaginator()->perPage(),
-                'total' => $getArchivePaginator()->total(),
-                'from' => $getArchivePaginator()->firstItem() ?? 0,
-                'to' => $getArchivePaginator()->lastItem() ?? 0,
-            ],
+            'archivePagination' => fn() => $isQmoUser
+                ? [
+                    'current_page' => 1,
+                    'last_page' => 1,
+                    'per_page' => $perPage,
+                    'total' => 0,
+                    'from' => 0,
+                    'to' => 0,
+                ]
+                : [
+                    'current_page' => $getArchivePaginator()->currentPage(),
+                    'last_page' => $getArchivePaginator()->lastPage(),
+                    'per_page' => $getArchivePaginator()->perPage(),
+                    'total' => $getArchivePaginator()->total(),
+                    'from' => $getArchivePaginator()->firstItem() ?? 0,
+                    'to' => $getArchivePaginator()->lastItem() ?? 0,
+                ],
 
-            'totalArchivedCount' => fn() => ClearanceTransaction::where('overall_status', 'Archived')->count(),
+            'totalArchivedCount' => fn() => $isQmoUser
+                ? 0
+                : ClearanceTransaction::where('overall_status', 'Archived')->count(),
             'archiveSearch' => $archiveSearch,
             'archivePage' => $archivePage,
             'archivePerPage' => $perPage,
-            'canGenerateReports' => $this->isBillingHead($request->user()),
-            'canViewMayGoHome' => $this->isBillingAccess($request->user()),
+            'canGenerateReports' => $this->canAccessRoutedReports($request->user()),
+            'canViewMayGoHome' => $this->canAccessMayGoHome($request->user()),
             'isBillingHead' => $this->isStrictBillingHead($request->user()),
-            'mghActiveCount' => fn() => $this->isBillingAccess($request->user())
+            'isQmoUser' => $isQmoUser,
+            'canClearCacOffHours' => $this->isBillingStaff($request->user())
+                && !$operatingHours->isOpenAt('Credit and Collection', $now),
+            'cacSchedule' => $deptSchedules['Credit and Collection'] ?? $operatingHours->getStatusAt('Credit and Collection', $now),
+            'mghActiveCount' => fn() => $this->canAccessMayGoHome($request->user())
                 ? $this->getActiveMghCountSafe()
                 : 0,
         ]);
+    }
+
+    /**
+     * Allow Billing & Claims staff to clear Credit and Collection while CAC is closed (weekends or weeknights 5:00 PM – 8:00 AM).
+     */
+    public function clearCreditOffHours(Request $request)
+    {
+        $user = $request->user();
+        if (!$this->isBillingStaff($user)) {
+            abort(403, 'Only Billing & Claims staff can clear Credit and Collection during off-hours.');
+        }
+
+        $operatingHours = new DepartmentOperatingHours();
+        if ($operatingHours->isOpenAt('Credit and Collection')) {
+            return back()->withErrors([
+                'credit_clearance' => 'Credit and Collection is currently open (Mon–Fri 8:00 AM – 5:00 PM). Only Credit and Collection staff can clear during office hours.',
+            ]);
+        }
+
+        $validated = $request->validate([
+            'enccode' => 'required|string|exists:clearance_transactions,enccode',
+        ]);
+
+        $tx = ClearanceTransaction::where('enccode', $validated['enccode'])->firstOrFail();
+
+        if (in_array($tx->overall_status, ['Cancelled', 'Archived'], true)) {
+            return back()->withErrors([
+                'credit_clearance' => 'Cannot clear Credit and Collection for a cancelled or archived clearance.',
+            ]);
+        }
+
+        $required = self::getRequiredDepartmentsForWard(
+            $tx->room_ward,
+            (bool) $tx->requires_or,
+            (bool) $tx->requires_nicu
+        );
+
+        if (!in_array('Credit and Collection', $required, true)) {
+            return back()->withErrors([
+                'credit_clearance' => 'This patient encounter does not require Credit and Collection clearance.',
+            ]);
+        }
+
+        ClearanceLog::firstOrCreate([
+            'enccode' => $tx->enccode,
+            'department' => 'Credit and Collection',
+        ], [
+            'user_id' => $user->id,
+        ]);
+
+        ClearancePendingRemark::where('enccode', $tx->enccode)
+            ->get()
+            ->filter(fn ($remark) => self::departmentsMatch('Credit and Collection', (string) $remark->department))
+            ->each->delete();
+
+        ClearanceController::recalculateStatus($tx->enccode);
+
+        return back()->with('success', "Credit and Collection cleared for {$tx->patient_name} by Billing & Claims.");
+    }
+
+    /**
+     * Check if the user is strictly Billing & Claims staff (excludes Head of Billing and ICT / Admin).
+     */
+    private function isBillingStaff(?User $user): bool
+    {
+        $dept = strtolower(trim($user->department ?? ''));
+        return in_array($dept, [
+            'billing & claims',
+            'billing',
+            'claims',
+            'billing and claims',
+        ], true);
     }
 
     /**
@@ -598,22 +689,51 @@ class BillingController extends Controller
     }
 
     /**
-     * Abort unless authenticated user is Billing & Claims staff, Head of Billing & Claims, or ICT / Admin.
+     * Check if the user can view read-only May Go Home (PhilHealth / Non-PhilHealth) records.
      */
-    private function authorizeBillingAccess(Request $request): void
+    private function canAccessMayGoHome(?User $user): bool
     {
-        if (!$this->isBillingAccess($request->user())) {
-            abort(403, 'Unauthorized access to Billing & Claims May Go Home records.');
+        return $this->isBillingAccess($user) || self::isQualityManagement($user);
+    }
+
+    /**
+     * Abort unless authenticated user has Billing & Claims or Quality Management Office access to May Go Home records.
+     */
+    private function authorizeMayGoHomeAccess(Request $request): void
+    {
+        if (!$this->canAccessMayGoHome($request->user())) {
+            abort(403, 'Unauthorized access to May Go Home records.');
         }
     }
 
     /**
-     * Abort unless authenticated user is Head of Billing & Claims or ICT / Admin.
+     * Check if the user belongs to Quality Management Office (QMO).
+     */
+    public static function isQualityManagement(?User $user): bool
+    {
+        $dept = strtolower(trim($user->department ?? ''));
+        if ($dept === '') {
+            return false;
+        }
+        return in_array($dept, ['quality management office', 'quality management', 'qmo'], true)
+            || str_contains($dept, 'quality management');
+    }
+
+    /**
+     * Check if the user can access Routed Patients & Turnaround Reports.
+     */
+    private function canAccessRoutedReports(?User $user): bool
+    {
+        return $this->isBillingHead($user) || self::isQualityManagement($user);
+    }
+
+    /**
+     * Abort unless authenticated user is Head of Billing & Claims, QMO, or ICT / Admin.
      */
     private function authorizeBillingHead(Request $request): void
     {
-        if (!$this->isBillingHead($request->user())) {
-            abort(403, 'Unauthorized access to Head of Billing & Claims reports.');
+        if (!$this->canAccessRoutedReports($request->user())) {
+            abort(403, 'Unauthorized access to Routed Patients & Turnaround reports.');
         }
     }
 
@@ -705,13 +825,23 @@ class BillingController extends Controller
 
         $rows = $query->get();
 
+        $enccodes = $rows->pluck('enccode')->filter()->values()->all();
+        $logsByEnccode = !empty($enccodes)
+            ? ClearanceLog::whereIn('enccode', $enccodes)
+                ->with('user:id,name')
+                ->orderBy('created_at', 'asc')
+                ->get()
+                ->groupBy('enccode')
+            : collect();
+        $operatingHours = new DepartmentOperatingHours();
+
         $dispositionCounts = [];
         $categoryCounts = [
             'oecb' => 0,
             'non_oecb' => 0,
             'for_procedure' => 0,
         ];
-        $records = $rows->map(function ($tx) use (&$dispositionCounts, &$categoryCounts) {
+        $records = $rows->map(function ($tx) use (&$dispositionCounts, &$categoryCounts, $logsByEnccode, $operatingHours) {
             $disp = trim((string) ($tx->disposition ?? ''));
             $dispLabel = $disp !== '' ? $disp : 'Unspecified';
             $dispositionCounts[$dispLabel] = ($dispositionCounts[$dispLabel] ?? 0) + 1;
@@ -729,6 +859,63 @@ class BillingController extends Controller
                 $categoryLabel = 'Non-OECB';
             }
             $categoryCounts[$categoryKey]++;
+
+            $reqDepts = self::getRequiredDepartmentsForWard(
+                $tx->room_ward,
+                (bool) $tx->requires_or,
+                (bool) $tx->requires_nicu
+            );
+            $txLogs = $logsByEnccode->get($tx->enccode, collect());
+            $stationTurnarounds = [];
+            $latestLogAt = null;
+
+            foreach ($reqDepts as $deptName) {
+                $matchedLog = self::matchDepartmentLog($deptName, $txLogs);
+                if ($matchedLog && $matchedLog->created_at) {
+                    if ($latestLogAt === null || $matchedLog->created_at->gt($latestLogAt)) {
+                        $latestLogAt = $matchedLog->created_at;
+                    }
+                    $metrics = ($tx->created_at)
+                        ? $operatingHours->calculateMetrics($deptName, $tx->created_at, $matchedLog->created_at)
+                        : null;
+                    $effSec = $metrics ? $metrics['effective_seconds'] : null;
+                    $offHoursZero = $metrics && $metrics['off_hours_cleared'] && $effSec === 0;
+
+                    $stationTurnarounds[] = [
+                        'department' => $deptName,
+                        'status' => 'Cleared',
+                        'duration_formatted' => $effSec !== null
+                            ? ($offHoursZero ? 'Off-hours' : self::formatDuration($effSec))
+                            : '—',
+                        'cleared_at_formatted' => $matchedLog->created_at->timezone('Asia/Manila')->format('M d, h:i A'),
+                        'cleared_by' => $matchedLog->user->name ?? 'Staff',
+                    ];
+                } else {
+                    $stationTurnarounds[] = [
+                        'department' => $deptName,
+                        'status' => 'Pending',
+                        'duration_formatted' => 'Pending',
+                        'cleared_at_formatted' => null,
+                        'cleared_by' => null,
+                    ];
+                }
+            }
+
+            $clearedAt = $tx->cleared_at
+                ?? (in_array($tx->overall_status, ['Cleared', 'Archived'], true) ? $latestLogAt : null);
+
+            $billingPrintedAt = $tx->billing_received_at
+                ?? ($tx->overall_status === 'Archived' ? $tx->updated_at : null);
+
+            $routingTurnaroundSec = ($tx->created_at && $clearedAt)
+                ? max(0, $clearedAt->getTimestamp() - $tx->created_at->getTimestamp())
+                : null;
+            $billingPrintTurnaroundSec = ($clearedAt && $billingPrintedAt)
+                ? max(0, $billingPrintedAt->getTimestamp() - $clearedAt->getTimestamp())
+                : null;
+            $totalTurnaroundSec = ($tx->created_at && $billingPrintedAt)
+                ? max(0, $billingPrintedAt->getTimestamp() - $tx->created_at->getTimestamp())
+                : null;
 
             return [
                 'id' => $tx->id,
@@ -752,6 +939,25 @@ class BillingController extends Controller
                 'created_at_formatted' => $tx->created_at
                     ? $tx->created_at->timezone('Asia/Manila')->format('M d, Y h:i A')
                     : '—',
+                'cleared_at' => $clearedAt ? $clearedAt->toIso8601String() : null,
+                'cleared_at_formatted' => $clearedAt
+                    ? $clearedAt->timezone('Asia/Manila')->format('M d, Y h:i A')
+                    : '—',
+                'routing_turnaround_formatted' => $routingTurnaroundSec !== null
+                    ? self::formatDuration($routingTurnaroundSec)
+                    : '—',
+                'billing_printed_at' => $billingPrintedAt ? $billingPrintedAt->toIso8601String() : null,
+                'billing_printed_at_formatted' => $billingPrintedAt
+                    ? $billingPrintedAt->timezone('Asia/Manila')->format('M d, Y h:i A')
+                    : '—',
+                'billing_printed_by' => $tx->billing_received_by ?: '—',
+                'billing_print_turnaround_formatted' => $billingPrintTurnaroundSec !== null
+                    ? self::formatDuration($billingPrintTurnaroundSec)
+                    : '—',
+                'total_turnaround_formatted' => $totalTurnaroundSec !== null
+                    ? self::formatDuration($totalTurnaroundSec)
+                    : '—',
+                'station_turnarounds' => $stationTurnarounds,
             ];
         })->values()->all();
 
@@ -835,6 +1041,7 @@ class BillingController extends Controller
         $this->authorizeBillingHead($request);
         $data = $this->buildRoutedReportData($request);
         $data['generatedAt'] = now('Asia/Manila')->format('F d, Y h:i A');
+        $data['isQmoUser'] = self::isQualityManagement($request->user());
 
         return Inertia::render('Billing/PrintRoutedReport', $data);
     }
@@ -869,9 +1076,22 @@ class BillingController extends Controller
                 'Oxygen',
                 'Routed Date & Time',
                 'Encoded By',
+                'All Cost Centers Cleared At',
+                'Routing Turnaround (Routed to Cleared)',
+                'Billing Printed Date & Time',
+                'Billing Printed By',
+                'Billing Print Turnaround (Cleared to Printed)',
+                'End-to-End Turnaround (Routed to Printed)',
+                'Cost Center Turnaround Breakdown',
             ]);
 
             foreach ($data['records'] as $idx => $row) {
+                $breakdown = collect($row['station_turnarounds'] ?? [])
+                    ->map(fn ($st) => $st['status'] === 'Cleared'
+                        ? "{$st['department']}: {$st['duration_formatted']} ({$st['cleared_at_formatted']})"
+                        : "{$st['department']}: Pending")
+                    ->implode(' | ');
+
                 fputcsv($out, [
                     $idx + 1,
                     $row['patient_name'],
@@ -887,6 +1107,13 @@ class BillingController extends Controller
                     $row['has_oxygen'] ? 'Yes' : 'No',
                     $row['created_at_formatted'],
                     $row['encoded_by'],
+                    $row['cleared_at_formatted'],
+                    $row['routing_turnaround_formatted'],
+                    $row['billing_printed_at_formatted'],
+                    $row['billing_printed_by'],
+                    $row['billing_print_turnaround_formatted'],
+                    $row['total_turnaround_formatted'],
+                    $breakdown,
                 ]);
             }
 
@@ -1167,7 +1394,7 @@ class BillingController extends Controller
      */
     public function mayGoHomePatients(Request $request)
     {
-        $this->authorizeBillingAccess($request);
+        $this->authorizeMayGoHomeAccess($request);
 
         $period = strtolower(trim((string) $request->query('period', '')));
         if ($period === '') {

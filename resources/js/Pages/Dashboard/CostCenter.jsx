@@ -5,6 +5,7 @@ import Modal from '@/Components/Modal';
 import axios from 'axios';
 import PromissoryMasterlist from '@/Components/PromissoryMasterlist';
 import CreditReportsModule from '@/Components/CreditReportsModule';
+import CostCenterWardRoutingWorkspace from '@/Components/CostCenterWardRoutingWorkspace';
 
 const QUICK_PENDING_REASONS = [
     'Unserved items / pending result',
@@ -14,10 +15,22 @@ const QUICK_PENDING_REASONS = [
     'For further verification',
 ];
 
-export default function CostCenter({ department, departmentSchedule = null, todayDate = '', pendingPatients = [], historyPatients = [] }) {
+export default function CostCenter({
+    department,
+    departmentSchedule = null,
+    todayDate = '',
+    pendingPatients = [],
+    historyPatients = [],
+    routingTargetWard = null,
+    searchQuery = '',
+    routedPatient = null,
+    routedActiveQueue = [],
+    routedClearedQueue = [],
+}) {
     const fallbackToday = todayDate || new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+    const canRouteWard = Boolean(routingTargetWard);
     const [searchTerm, setSearchTerm] = useState('');
-    const [activeModule, setActiveModule] = useState('pending'); 
+    const [activeModule, setActiveModule] = useState(canRouteWard && searchQuery ? 'route_ward' : 'pending'); 
     const [historyScope, setHistoryScope] = useState('today'); // 'today' | 'all'
     const [selectedHistoryDate, setSelectedHistoryDate] = useState(fallbackToday);
     const [soundEnabled, setSoundEnabled] = useState(true);
@@ -85,8 +98,11 @@ export default function CostCenter({ department, departmentSchedule = null, toda
         }
 
         const pollInterval = setInterval(() => {
+            const reloadOnly = canRouteWard
+                ? ['pendingPatients', 'historyPatients', 'departmentSchedule', 'routedActiveQueue', 'routedClearedQueue', 'routedPatient']
+                : ['pendingPatients', 'historyPatients', 'departmentSchedule'];
             router.reload({ 
-                only: ['pendingPatients', 'historyPatients', 'departmentSchedule'], 
+                only: reloadOnly, 
                 preserveScroll: true, 
                 preserveState: true 
             });
@@ -309,6 +325,18 @@ export default function CostCenter({ department, departmentSchedule = null, toda
                             )}
                         </button>
 
+                        {canRouteWard && (
+                            <button onClick={() => setActiveModule('route_ward')} className={`w-full flex items-center justify-between px-4 py-3 rounded-lg text-sm font-bold transition-all ${activeModule === 'route_ward' ? 'bg-teal-50 text-teal-800 ring-1 ring-teal-200 shadow-sm' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-800'}`}>
+                                <div className="flex items-center space-x-3">
+                                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"></path></svg>
+                                    <span>{routingTargetWard === 'Emergency Room' ? 'Route ER Patient' : 'Route Outpatient'}</span>
+                                </div>
+                                {routedActiveQueue.length > 0 && (
+                                    <span className="bg-amber-100 text-amber-800 text-[11px] font-bold px-2 py-0.5 rounded-full tabular-nums">{routedActiveQueue.length}</span>
+                                )}
+                            </button>
+                        )}
+
                         {ENABLE_CREDIT_PROMISSORY_MODULE && isCreditDept && (
                             <>
                                 <button onClick={() => setActiveModule('promissory')} className={`w-full flex items-center justify-between px-4 py-3 rounded-lg text-sm font-bold transition-all ${activeModule === 'promissory' ? 'bg-teal-50 text-teal-800 ring-1 ring-teal-200 shadow-sm' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-800'}`}>
@@ -332,7 +360,21 @@ export default function CostCenter({ department, departmentSchedule = null, toda
                 </div>
 
                 {/* MAIN CONTENT AREA */}
-                {ENABLE_CREDIT_PROMISSORY_MODULE && activeModule === 'promissory' ? (
+                {canRouteWard && activeModule === 'route_ward' ? (
+                    <CostCenterWardRoutingWorkspace
+                        department={department}
+                        targetWard={routingTargetWard}
+                        searchQuery={searchQuery}
+                        patient={routedPatient}
+                        activeQueue={routedActiveQueue}
+                        clearedQueue={routedClearedQueue}
+                        onToast={(msg, isErr) => {
+                            setToastIsError(Boolean(isErr));
+                            setToastMessage(msg);
+                            setTimeout(() => setToastMessage(null), isErr ? 4000 : 3000);
+                        }}
+                    />
+                ) : ENABLE_CREDIT_PROMISSORY_MODULE && activeModule === 'promissory' ? (
                     <div className="flex-1 bg-white rounded-xl shadow-sm border border-slate-200 p-6 flex flex-col overflow-y-auto">
                         <PromissoryMasterlist onOpenReports={() => setActiveModule('reports')} />
                     </div>

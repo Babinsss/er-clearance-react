@@ -19,28 +19,52 @@ class ClearanceController extends Controller
     public function show(\Illuminate\Http\Request $request, $enccode)
     {
         $db = \Illuminate\Support\Facades\DB::connection('ihomis');
-
-        // 1. Resolve Patient ID & Current Encounter Details
-        $currentEncounter = $db->table('henctr')->where('enccode', $enccode)->first();
-        
         $transaction = \App\Models\ClearanceTransaction::where('enccode', $enccode)->first();
+
+        $orders = $this->collectDepartmentOrders($db, (string) $enccode, $transaction);
+
+        $clearedDepartments = \App\Models\ClearanceLog::where('enccode', $enccode)
+            ->pluck('department')
+            ->toArray();
+
+        $payload = array_merge([
+            'enccode' => $enccode,
+            'transaction' => $transaction,
+            'creditOrders' => [],
+            'clearedDepartments' => $clearedDepartments,
+        ], $orders);
+
+        if ($request->wantsJson() || $request->ajax()) {
+            return response()->json($payload);
+        }
+
+        return inertia('Clearance/Index', $payload);
+    }
+
+    /**
+     * Resolve all iHOMIS encounter codes, their types, and the active date window for a routed encounter.
+     */
+    private function resolveEncounterScope($db, string $enccode, ?ClearanceTransaction $transaction = null): array
+    {
+        $currentEncounter = $db->table('henctr')->where('enccode', $enccode)->first();
         $hpercode = $transaction ? $transaction->hospital_number : ($currentEncounter->hpercode ?? null);
 
         if (!$hpercode && preg_match('/(000000\d{9})/', str_replace('/', '', $enccode), $matches)) {
             $hpercode = $matches[1];
         }
 
-        // 2. Determine Date Range & Active Encounters (ER vs Ward)
         $encounterCodes = [$enccode];
+        $encounterTypes = [];
+        if ($currentEncounter && isset($currentEncounter->toecode)) {
+            $encounterTypes[$enccode] = strtoupper(trim((string) $currentEncounter->toecode));
+        }
+
         $wardName = strtolower(trim($transaction->room_ward ?? ''));
         $toecode = strtoupper(trim($currentEncounter->toecode ?? ''));
 
         $isErPatient = $wardName !== ''
             ? ($wardName === 'emergency room' || $wardName === 'er')
             : ($toecode === 'ER');
-
-        $startDate = null;
-        $endDate = null;
 
         if ($isErPatient) {
             // ER PATIENTS: Only refer to the encounter date with a limit of 2 days
@@ -80,12 +104,26 @@ class ClearanceController extends Controller
                 $wardEncounters = $db->table('henctr')
                     ->where('hpercode', $hpercode)
                     ->whereBetween('encdate', [$startDate, $endDate])
-                    ->pluck('enccode')
-                    ->toArray();
+                    ->select('enccode', 'toecode')
+                    ->get();
 
-                $encounterCodes = array_unique(array_merge($encounterCodes, $wardEncounters));
+                foreach ($wardEncounters as $we) {
+                    $encounterCodes[] = $we->enccode;
+                    $encounterTypes[$we->enccode] = strtoupper(trim((string) ($we->toecode ?? '')));
+                }
+                $encounterCodes = array_values(array_unique($encounterCodes));
             }
         }
+
+        return [$encounterCodes, $encounterTypes, $startDate, $endDate, $isErPatient];
+    }
+
+    /**
+     * Fetch and classify all iHOMIS orders and patient charges per cost center.
+     */
+    private function collectDepartmentOrders($db, string $enccode, ?ClearanceTransaction $transaction = null): array
+    {
+        [$encounterCodes, $encounterTypes, $startDate, $endDate, $isErPatient] = $this->resolveEncounterScope($db, $enccode, $transaction);
 
         // 3. SOURCE A: Doctor's Orders
         $docOrders = $db->table('hdocord as d')
@@ -109,10 +147,13 @@ class ClearanceController extends Controller
             })
             ->whereIn('d.enccode', $encounterCodes)
             ->whereBetween('d.dodate', [$startDate, $endDate])
+            ->orderBy('d.dodate', 'desc')
             ->select([
+                'd.enccode as source_enccode',
                 'd.dodate as datelog',
                 'd.orcode as order_code',
                 'd.doctype as doc_type',
+                'd.pcchrgcod as charge_slip',
                 \Illuminate\Support\Facades\DB::raw("TRIM(cl2.cl1comb) as major_category"),
                 \Illuminate\Support\Facades\DB::raw("cl2.pharmaceutical as is_pharma"),
                 \Illuminate\Support\Facades\DB::raw("COALESCE(
@@ -147,6 +188,7 @@ class ClearanceController extends Controller
             })
             ->whereIn('r.enccode', $encounterCodes)
             ->whereBetween('r.dodate', [$startDate, $endDate])
+            ->orderBy('r.dodate', 'desc')
             ->select([
                 'r.dodate as datelog',
                 'r.dmdcomb as order_code',
@@ -200,9 +242,12 @@ class ClearanceController extends Controller
             ->where(function($query) {
                 $query->whereNotIn('pc.pcstat', ['V', 'C', 'D'])->orWhereNull('pc.pcstat');
             })
+            ->orderBy('pc.pcchrgdte', 'desc')
             ->select([
                 'pc.pcchrgdte as datelog',
+                'pc.chargcode as chargcode',
                 'c.chrgdesc as category',
+                'm.dmdcomb as matched_dmdcomb',
                 \Illuminate\Support\Facades\DB::raw("TRIM(pc.itemcode) as itemcode"),
                 \Illuminate\Support\Facades\DB::raw("TRIM(cl2.cl1comb) as major_category"), 
                 \Illuminate\Support\Facades\DB::raw("cl2.pharmaceutical as is_pharma"),
@@ -242,6 +287,15 @@ class ClearanceController extends Controller
                 continue;
             }
 
+            // Skip uncharged, unserved ERADM orders when reviewing an admitted Ward encounter
+            // so abandoned ER orders do not shadow charged/served Ward orders or block clearance.
+            $sourceEnccode = trim((string) ($item->source_enccode ?? ''));
+            $sourceToecode = $encounterTypes[$sourceEnccode] ?? '';
+            $chargeSlip = trim((string) ($item->charge_slip ?? ''));
+            if (!$isErPatient && $sourceEnccode !== '' && $sourceEnccode !== $enccode && $sourceToecode === 'ERADM' && $computedStatus !== 'S' && $chargeSlip === '') {
+                continue;
+            }
+
             $code = strtoupper($item->order_code ?? '');
             $desc = strtoupper($item->item_description ?? '');
             $majorCategory = trim($item->major_category ?? '');
@@ -256,7 +310,10 @@ class ClearanceController extends Controller
             $baseName = trim(preg_replace('/\s*\([^)]*\)$/', '', $desc));
             $forcePharma = str_contains($desc, 'PHILRX') || str_contains($desc, 'SODIUM CHLORIDE');
             
-            $isRadio = str_starts_with($code, 'RAD') || preg_match('/(X-?RAY|UTZ|ULTRASOUND|CT|MRI|SCAN|SONOGRAM|RADIOGRAPH|MAMMO|ABDOMEN, WHOLE)/', $desc);
+            $isRadio = str_starts_with($code, 'RAD')
+                || (!str_starts_with($code, 'LAB')
+                    && !preg_match('/\b(DIFF\.?\s*CT|CT\/BT)\b/', $desc)
+                    && preg_match('/(\bX-?RAY\b|\bUTZ\b|\bULTRASOUND\b|\bCT\b|\bMRI\b|\bSCAN\b|\bSONOGRAM\b|\bRADIOGRAPH\b|\bMAMMO\b|ABDOMEN, WHOLE)/', $desc));
             $isCardio = str_starts_with($code, 'CAR') || $code === 'ECG' || str_contains($desc, 'ECG');
             $isOR = preg_match('/\b(OR|OPERATING ROOM|SURG|SURGERY)\b/', $desc) || preg_match('/\b(OR FEE|SURGERY|MAJOR OP|MINOR OP|ANESTHESIA)\b/', $desc);
             $isLRDR = preg_match('/\b(DR|LR|DELIVERY ROOM|LABOR ROOM|OB-GYN)\b/', $desc) || preg_match('/\b(DELIVERY|NSD|CESAREAN|EPISIOTOMY|NEWBORN)\b/', $desc);
@@ -265,12 +322,12 @@ class ClearanceController extends Controller
 
             if ($forcePharma) {
                 $pharmacyOrders[] = $cleanItem;
+            } elseif (str_starts_with($code, 'LAB')) {
+                $labOrders[] = $cleanItem;
             } elseif ($isCardio) { 
                 $cardioOrders[] = $cleanItem;
             } elseif ($isRadio) {
                 $radioOrders[] = $cleanItem;
-            } elseif (str_starts_with($code, 'LAB')) {
-                $labOrders[] = $cleanItem;
             } elseif ($isOR) {
                 $orOrders[] = $cleanItem;
             } elseif ($isLRDR) {
@@ -305,10 +362,16 @@ class ClearanceController extends Controller
             $majorCategory = trim($item->major_category ?? '');
             $isPharma = strtoupper(trim($item->is_pharma ?? ''));
 
-            if ($balance <= 0 || $issued > 0 || $computedStatus === 'P') {
-                $computedStatus = 'S'; 
-                if ($balance > 0 && $issued > 0) {
-                    $desc .= ' (PARTIAL)';
+            if ($balance <= 0 && $computedStatus !== 'P') {
+                $computedStatus = 'S';
+            } elseif ($issued > 0 || $computedStatus === 'P') {
+                if ($balance > 0) {
+                    $computedStatus = 'P';
+                    if (!str_contains($desc, '(PARTIAL)')) {
+                        $desc .= ' (PARTIAL)';
+                    }
+                } else {
+                    $computedStatus = 'S';
                 }
             }
             
@@ -335,6 +398,7 @@ class ClearanceController extends Controller
 
         foreach ($chargeOrders as $item) {
             $category = trim($item->category ?? '');
+            $chargCode = strtoupper(trim((string) ($item->chargcode ?? '')));
             $upperCategory = strtoupper($category);
             $majorCategory = trim($item->major_category ?? '');
             $isPharma = strtoupper(trim($item->is_pharma ?? ''));
@@ -355,12 +419,18 @@ class ClearanceController extends Controller
             $isBarcode = preg_match('/^\d{13}$/', $baseName); 
             
             $forcePharma = str_contains($desc, 'PHILRX') || str_contains($desc, 'SODIUM CHLORIDE');
-            $isRadio = preg_match('/\bRAD|X-?RAY/', $upperCategory) || preg_match('/(X-?RAY|UTZ|ULTRASOUND|CT|MRI|SCAN|SONOGRAM|RADIOGRAPH|MAMMO|ABDOMEN, WHOLE)/', $desc);
-            $isCardio = preg_match('/\bCARD|\bECG\b/', $upperCategory) || str_contains($desc, 'ECG');
+            $isOxygen = in_array($chargCode, ['DRUM1', 'DRUMO', 'OXY-X'], true) || str_contains($upperCategory, 'OXYGEN') || str_contains($desc, 'OXYGEN');
+            $isRadio = preg_match('/\bRAD|X-?RAY/', $upperCategory)
+                || (!preg_match('/\bLAB(ORATORY|S)?\b/', $upperCategory)
+                    && !preg_match('/\b(DIFF\.?\s*CT|CT\/BT)\b/', $desc)
+                    && preg_match('/(\bX-?RAY\b|\bUTZ\b|\bULTRASOUND\b|\bCT\b|\bMRI\b|\bSCAN\b|\bSONOGRAM\b|\bRADIOGRAPH\b|\bMAMMO\b|ABDOMEN, WHOLE)/', $desc));
+            $isCardio = preg_match('/\bCARD|\bECG\b/', $upperCategory) || str_contains($desc, 'ECG') || $isOxygen;
             $isOR = preg_match('/\b(OR|OPERATING ROOM|SURG|SURGERY)\b/', $upperCategory) || preg_match('/\b(OR FEE|SURGERY|MAJOR OP|MINOR OP|ANESTHESIA)\b/', $desc);
             $isLRDR = preg_match('/\b(DR|LR|DELIVERY ROOM|LABOR ROOM|OB-GYN)\b/', $upperCategory) || preg_match('/\b(DELIVERY|NSD|CESAREAN|EPISIOTOMY|NEWBORN)\b/', $desc);
             $isHDU = preg_match('/\b(HDU|CKD|DIALYSIS|HEMODIALYSIS)\b/', $upperCategory) || preg_match('/\b(HEMODIALYSIS|DIALYSIS)\b/', $desc);
             $isNICU = preg_match('/\b(NICU|NEONATAL)\b/', $upperCategory) || preg_match('/\b(NICU|NEONATAL)\b/', $desc);
+            $isSupplies = in_array($chargCode, ['DRUMF', 'DRUMN', 'SURGS', 'SPRIV'], true) || (str_contains($upperCategory, 'SUPPLIES') && !str_contains($upperCategory, 'PHARMACY'));
+            $isExplicitPharma = preg_match('/PHARM|DRUG|MEDICINE/', $upperCategory) || $isPharma === 'Y' || !empty($item->matched_dmdcomb);
 
             if ($forcePharma) {
                 $pharmacyOrders[] = $cleanItem;
@@ -376,69 +446,159 @@ class ClearanceController extends Controller
                 $hduOrders[] = $cleanItem;
             } elseif ($isNICU) {
                 $nicuOrders[] = $cleanItem;
-            } elseif ($isBarcode || $isPharma === 'N' || str_starts_with($majorCategory, '018') || preg_match($csrRegex, strtoupper($baseName)) || preg_match('/\bCSR\b/', $upperCategory) || preg_match('/\bSUPPLIES CSR\b/', $upperCategory)) {
+            } elseif ($isBarcode || $isPharma === 'N' || str_starts_with($majorCategory, '018') || preg_match($csrRegex, strtoupper($baseName)) || preg_match('/\bCSR\b/', $upperCategory) || preg_match('/\bSUPPLIES CSR\b/', $upperCategory) || $isSupplies) {
                 $csrOrders[] = $cleanItem;
             } elseif (preg_match('/\bLAB(ORATORY|S)?\b/', $upperCategory)) { 
                 $labOrders[] = $cleanItem; 
-            } elseif (preg_match('/PHARM|DRUG|MEDICINE/', $upperCategory)) { 
+            } elseif ($isExplicitPharma) { 
                 $pharmacyOrders[] = $cleanItem; 
-            } else {
-                $pharmacyOrders[] = $cleanItem;
             }
         }
 
-        $csrOrders = collect($csrOrders)->values()->all();
-        $pharmacyOrders = collect($pharmacyOrders)->values()->all(); 
-        
-        $labOrders = collect($labOrders)->unique('item_description')->values()->all();
-        $radioOrders = collect($radioOrders)->unique('item_description')->values()->all();
-        $cardioOrders = collect($cardioOrders)->unique('item_description')->values()->all();
-        $orOrders = collect($orOrders)->unique('item_description')->values()->all();
-        $lrDrOrders = collect($lrDrOrders)->unique('item_description')->values()->all();
-        $hduOrders = collect($hduOrders)->unique('item_description')->values()->all();
-        $nicuOrders = collect($nicuOrders)->unique('item_description')->values()->all();
+        return [
+            'labOrders' => $this->deduplicateDepartmentOrders($labOrders),
+            'radioOrders' => $this->deduplicateDepartmentOrders($radioOrders),
+            'cardioOrders' => $this->deduplicateDepartmentOrders($cardioOrders),
+            'pharmacyOrders' => collect($pharmacyOrders)->values()->all(),
+            'csrOrders' => collect($csrOrders)->values()->all(),
+            'orOrders' => $this->deduplicateDepartmentOrders($orOrders),
+            'lrDrOrders' => $this->deduplicateDepartmentOrders($lrDrOrders),
+            'hduOrders' => $this->deduplicateDepartmentOrders($hduOrders),
+            'nicuOrders' => $this->deduplicateDepartmentOrders($nicuOrders),
+        ];
+    }
 
-        $clearedDepartments = \App\Models\ClearanceLog::where('enccode', $enccode)
-            ->pluck('department')
-            ->toArray();
+    /**
+     * Deduplicate department orders while ensuring unserved/partial items are never shadowed by served ones.
+     */
+    private function deduplicateDepartmentOrders(array $orders): array
+    {
+        return collect($orders)
+            ->sort(function ($a, $b) {
+                $rank = fn ($item) => match ($item['status'] ?? 'U') {
+                    'S' => 2,
+                    'P' => 1,
+                    default => 0,
+                };
+                $cmp = $rank($a) <=> $rank($b);
+                if ($cmp !== 0) {
+                    return $cmp;
+                }
+                return strcmp((string) ($b['datelog'] ?? ''), (string) ($a['datelog'] ?? ''));
+            })
+            ->unique('item_description')
+            ->values()
+            ->all();
+    }
 
-        if ($request->wantsJson() || $request->ajax()) {
-            return response()->json([
-                'enccode' => $enccode,
-                'transaction' => $transaction,
-                'labOrders' => $labOrders,
-                'radioOrders' => $radioOrders,
-                'cardioOrders' => $cardioOrders,
-                'pharmacyOrders' => $pharmacyOrders,
-                'csrOrders' => $csrOrders,
-                'creditOrders' => [],
-                'orOrders' => $orOrders,
-                'lrDrOrders' => $lrDrOrders,
-                'hduOrders' => $hduOrders,
-                'nicuOrders' => $nicuOrders,
-                'clearedDepartments' => $clearedDepartments
-            ]);
+    /**
+     * Re-open a cost center clearance on still-routing patients if new unserved iHOMIS orders were placed after clearing.
+     */
+    public static function syncStaleClearanceLogsForDepartment(string $department, $clearedLogs)
+    {
+        $canonicalDept = BillingController::resolveCanonicalCostCenter($department) ?? $department;
+        $orderKey = match (strtoupper(trim($canonicalDept))) {
+            'LABORATORY' => 'labOrders',
+            'RADIOLOGY' => 'radioOrders',
+            'PHARMACY' => 'pharmacyOrders',
+            'CARDIO PULMO' => 'cardioOrders',
+            'CSR' => 'csrOrders',
+            'OR' => 'orOrders',
+            'LR/DR' => 'lrDrOrders',
+            'HDU' => 'hduOrders',
+            'NICU' => 'nicuOrders',
+            default => null,
+        };
+
+        if ($orderKey === null || $clearedLogs->isEmpty()) {
+            return $clearedLogs;
         }
 
-        return inertia('Clearance/Index', [
-            'enccode' => $enccode,
-            'transaction' => $transaction,
-            'labOrders' => $labOrders,
-            'radioOrders' => $radioOrders,
-            'cardioOrders' => $cardioOrders,
-            'pharmacyOrders' => $pharmacyOrders,
-            'csrOrders' => $csrOrders,
-            'creditOrders' => [],
-            'orOrders' => $orOrders,
-            'lrDrOrders' => $lrDrOrders,
-            'hduOrders' => $hduOrders,
-            'nicuOrders' => $nicuOrders,
-            'clearedDepartments' => $clearedDepartments
-        ]);
+        $routingCleared = ClearanceTransaction::where('overall_status', 'Routing in Progress')
+            ->whereIn('enccode', $clearedLogs->keys()->toArray())
+            ->get();
+
+        if ($routingCleared->isEmpty()) {
+            return $clearedLogs;
+        }
+
+        try {
+            $db = DB::connection('ihomis');
+            $controller = app(self::class);
+            $staleEnccodes = [];
+
+            $minClearedAt = $routingCleared
+                ->map(fn ($txn) => $clearedLogs[$txn->enccode]->created_at?->timezone('Asia/Manila')->format('Y-m-d H:i:s'))
+                ->filter()
+                ->min();
+
+            if (!$minClearedAt) {
+                return $clearedLogs;
+            }
+
+            $hpercodes = $routingCleared->pluck('hospital_number')->filter()->unique()->values()->all();
+            $candidateEncounters = $routingCleared->pluck('enccode')->all();
+            if (!empty($hpercodes)) {
+                $extraEncounters = $db->table('henctr')
+                    ->whereIn('hpercode', $hpercodes)
+                    ->where('encdate', '>=', date('Y-m-d 00:00:00', strtotime($minClearedAt . ' -30 days')))
+                    ->pluck('enccode')
+                    ->all();
+                $candidateEncounters = array_values(array_unique(array_merge($candidateEncounters, $extraEncounters)));
+            }
+
+            $hasRecentActivity = ($orderKey === 'pharmacyOrders' || $orderKey === 'csrOrders')
+                ? ($db->table('hrxo')->whereIn('enccode', $candidateEncounters)->where('dodate', '>', $minClearedAt)->exists()
+                    || $db->table('hdocord')->whereIn('enccode', $candidateEncounters)->where('dodate', '>', $minClearedAt)->exists())
+                : $db->table('hdocord')->whereIn('enccode', $candidateEncounters)->where('dodate', '>', $minClearedAt)->exists();
+
+            if (!$hasRecentActivity) {
+                return $clearedLogs;
+            }
+
+            foreach ($routingCleared as $txn) {
+                $log = $clearedLogs->get($txn->enccode);
+                if (!$log || !$log->created_at) {
+                    continue;
+                }
+                $clearedAtStr = $log->created_at->timezone('Asia/Manila')->format('Y-m-d H:i:s');
+                $orders = $controller->collectDepartmentOrders($db, (string) $txn->enccode, $txn);
+                $deptItems = $orders[$orderKey] ?? [];
+
+                $hasNewUnserved = collect($deptItems)->contains(function ($item) use ($clearedAtStr) {
+                    $status = $item['status'] ?? 'U';
+                    $datelog = (string) ($item['datelog'] ?? '');
+                    return $status !== 'S' && $status !== 'P' && $datelog !== '' && $datelog > $clearedAtStr;
+                });
+
+                if ($hasNewUnserved) {
+                    $staleEnccodes[] = $txn->enccode;
+                }
+            }
+
+            if (!empty($staleEnccodes)) {
+                ClearanceLog::whereIn('enccode', $staleEnccodes)
+                    ->where('department', $department)
+                    ->delete();
+
+                foreach ($staleEnccodes as $staleEnc) {
+                    $clearedLogs->forget($staleEnc);
+                    self::recalculateStatus($staleEnc);
+                }
+            }
+        } catch (\Throwable $e) {
+            // Do not interrupt dashboard rendering if iHOMIS is temporarily unreachable.
+        }
+
+        return $clearedLogs;
     }
 
     public function store(Request $request)
     {
+        if (BillingController::isQualityManagement($request->user())) {
+            abort(403, 'Quality Management Office access is strictly read-only.');
+        }
+
         $request->validate([
             'enccode' => 'required|string',
             'department' => 'required|string',
@@ -662,6 +822,9 @@ class ClearanceController extends Controller
             ClearancePendingRemark::where('enccode', $tx->enccode)->delete();
 
             $tx->overall_status = 'Routing in Progress';
+            $tx->cleared_at = null;
+            $tx->billing_received_at = null;
+            $tx->billing_received_by = null;
             $tx->reroute_count = $nextCycle;
             $tx->reroute_reason = $reason;
             $tx->rerouted_by = $user->name;
@@ -737,7 +900,14 @@ class ClearanceController extends Controller
     
     public function storeTransaction(Request $request)
     {
-        $wardDept = strtolower(trim($request->user()->department ?? ''));
+        $userDeptUpper = strtoupper(trim((string) ($request->user()->department ?? '')));
+        $isOrUser = $userDeptUpper === 'OR' || $userDeptUpper === 'OPERATING ROOM';
+        $isHduUser = $userDeptUpper === 'HDU' || $userDeptUpper === 'CKD' || str_contains($userDeptUpper, 'DIALYSIS');
+        $targetWard = $isOrUser
+            ? 'Emergency Room'
+            : ($isHduUser ? 'Outpatient' : $request->user()->department);
+
+        $wardDept = strtolower(trim($targetWard ?? ''));
         $isErWard = $wardDept === 'emergency room' || $wardDept === 'er' || str_contains($wardDept, 'emergency');
         $isOutpatientWard = str_contains($wardDept, 'outpatient') || str_contains($wardDept, 'opd') || str_contains($wardDept, 'hemodialysis') || str_contains($wardDept, 'dialysis') || str_contains($wardDept, 'hdu');
         $allowsAdditionalClearance = !$isErWard && !$isOutpatientWard;
@@ -772,17 +942,27 @@ class ClearanceController extends Controller
             ? trim((string) $request->procedure_type)
             : null;
 
+        $arrivalDatetime = null;
+        if (filled($request->arrival_datetime)) {
+            $parsedTs = strtotime((string) $request->arrival_datetime);
+            if ($parsedTs !== false) {
+                $arrivalDatetime = $isErWard
+                    ? date('Y-m-d H:i:s', $parsedTs)
+                    : date('Y-m-d 00:00:00', $parsedTs);
+            }
+        }
+
         ClearanceTransaction::updateOrCreate(
             ['enccode' => $request->enccode],
             [
                 'hospital_number' => $request->hospital_number,
                 'patient_name' => $request->patient_name,
-                'arrival_datetime' => $request->arrival_datetime,
+                'arrival_datetime' => $arrivalDatetime,
                 'disposition' => $request->disposition,
                 'diagnosis' => $allowsAdditionalClearance && filled($request->diagnosis)
                     ? trim((string) $request->diagnosis)
                     : null,
-                'room_ward' => $request->user()->department, 
+                'room_ward' => $targetWard, 
                 'overall_status' => $initialStatus,
                 'is_oecb' => $isOecb,
                 'is_for_procedure' => $isForProcedure,
@@ -798,6 +978,116 @@ class ClearanceController extends Controller
         self::recalculateStatus($request->enccode);
 
         return back();
+    }
+
+    /**
+     * Build active and cleared tracker queues for an originating ward.
+     */
+    public static function getWardTrackerQueues(string $wardName): array
+    {
+        $rawWardTransactions = ClearanceTransaction::where('room_ward', $wardName)
+            ->orderBy('updated_at', 'desc')
+            ->get();
+
+        foreach ($rawWardTransactions->where('overall_status', 'Routing in Progress') as $tx) {
+            self::recalculateStatus($tx->enccode);
+        }
+
+        $wardTransactions = ClearanceTransaction::where('room_ward', $wardName)
+            ->orderBy('updated_at', 'desc')
+            ->get();
+
+        $enccodes = $wardTransactions->pluck('enccode')->toArray();
+        $allLogs = ClearanceLog::whereIn('enccode', $enccodes)->get()->groupBy('enccode');
+        $allPendingRemarks = ClearancePendingRemark::whereIn('enccode', $enccodes)
+            ->with('user:id,name')
+            ->orderBy('updated_at', 'desc')
+            ->get()
+            ->groupBy('enccode');
+
+        $wardTransactions->transform(function ($tx) use ($allLogs, $allPendingRemarks) {
+            $tx->cleared_departments = isset($allLogs[$tx->enccode])
+                ? $allLogs[$tx->enccode]->pluck('department')->toArray()
+                : [];
+            $tx->pending_remarks = isset($allPendingRemarks[$tx->enccode])
+                ? $allPendingRemarks[$tx->enccode]->map(fn ($r) => [
+                    'department' => $r->department,
+                    'remarks' => $r->remarks,
+                    'updated_by' => $r->user->name ?? 'Staff',
+                    'updated_at' => $r->updated_at?->toIso8601String(),
+                ])->values()->toArray()
+                : [];
+            return $tx;
+        });
+
+        return [
+            $wardTransactions->where('overall_status', 'Routing in Progress')->values(),
+            $wardTransactions->where('overall_status', 'Cleared')->values(),
+        ];
+    }
+
+    /**
+     * Look up an iHOMIS patient encounter and existing routing state for a ward routing form.
+     */
+    public static function lookupPatientForRouting(?string $search, string $stationDepartment): array
+    {
+        if (!$search) {
+            return ['patient' => null, 'clearances' => []];
+        }
+
+        $encounter = DB::connection('ihomis')->table('henctr')
+            ->join('hperson', 'henctr.hpercode', '=', 'hperson.hpercode')
+            ->where('henctr.enccode', $search)
+            ->orWhere('henctr.hpercode', $search)
+            ->orderBy('henctr.encdate', 'desc')
+            ->select([
+                'henctr.enccode',
+                'henctr.hpercode',
+                DB::raw("CONCAT(hperson.patlast, ', ', hperson.patfirst) as full_name"),
+            ])
+            ->first();
+
+        if (!$encounter) {
+            return ['patient' => null, 'clearances' => []];
+        }
+
+        $transaction = ClearanceTransaction::where('enccode', $encounter->enccode)->first();
+
+        $stationDeptLower = strtolower(trim($stationDepartment));
+        $isErStation = $stationDeptLower === 'emergency room'
+            || $stationDeptLower === 'er'
+            || str_contains($stationDeptLower, 'emergency');
+
+        $patient = [
+            'enccode' => $encounter->enccode,
+            'hpercode' => $encounter->hpercode,
+            'name' => $encounter->full_name,
+            'is_routed' => ($transaction && $transaction->overall_status !== 'Cancelled') ? true : false,
+            'overall_status' => $transaction ? $transaction->overall_status : null,
+            'can_reroute' => (bool) (
+                $transaction
+                && in_array($transaction->overall_status, ['Cleared', 'Archived'], true)
+                && strcasecmp(trim((string) $transaction->room_ward), trim($stationDepartment)) === 0
+            ),
+            'reroute_count' => (int) ($transaction->reroute_count ?? 0),
+            'reroute_reason' => $transaction ? $transaction->reroute_reason : null,
+            'is_oecb' => $transaction ? (bool) $transaction->is_oecb : null,
+            'is_for_procedure' => $transaction ? (bool) $transaction->is_for_procedure : false,
+            'procedure_type' => $transaction ? ($transaction->procedure_type ?? '') : '',
+            'arrival_datetime' => $transaction && $transaction->arrival_datetime
+                ? date($isErStation ? 'Y-m-d\TH:i' : 'Y-m-d', strtotime($transaction->arrival_datetime))
+                : '',
+            'disposition' => $transaction ? $transaction->disposition : '',
+            'diagnosis' => $transaction ? ($transaction->diagnosis ?? '') : '',
+            'requires_or' => (bool) ($transaction->requires_or ?? false),
+            'requires_nicu' => (bool) ($transaction->requires_nicu ?? false),
+        ];
+
+        $clearances = ClearanceLog::where('enccode', $encounter->enccode)
+            ->pluck('department')
+            ->toArray();
+
+        return ['patient' => $patient, 'clearances' => $clearances];
     }
 
     public static function recalculateStatus($enccode)
@@ -829,7 +1119,16 @@ class ClearanceController extends Controller
 
         $newStatus = empty($missing) ? 'Cleared' : 'Routing in Progress';
         if ($transaction->overall_status !== $newStatus) {
-            $transaction->update(['overall_status' => $newStatus]);
+            $updates = ['overall_status' => $newStatus];
+            if ($newStatus === 'Cleared') {
+                $updates['cleared_at'] = now();
+            } else {
+                $updates['cleared_at'] = null;
+            }
+            $transaction->update($updates);
+        } elseif ($newStatus === 'Cleared' && $transaction->cleared_at === null) {
+            $latestLogAt = $patientLogs->max('created_at');
+            $transaction->update(['cleared_at' => $latestLogAt ?? now()]);
         }
     }
 }

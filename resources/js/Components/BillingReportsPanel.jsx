@@ -327,65 +327,160 @@ export default function BillingReportsPanel({ liveSyncTick = 0 }) {
         return 'bg-amber-50 text-amber-800 border-amber-200';
     };
 
+    const shortStationLabel = (dept) => {
+        switch ((dept || '').trim()) {
+            case 'Credit and Collection':
+                return 'Credit & Coll.';
+            case 'Cardio Pulmo':
+                return 'Cardio';
+            case 'Laboratory':
+                return 'Lab';
+            case 'Radiology':
+                return 'Radio';
+            default:
+                return dept;
+        }
+    };
+
     const renderPatientRows = (rows, startOffset = 0) =>
         rows.map((row, idx) => {
             const dispTheme = getDispositionTheme(row.disposition);
+            const catKey = row.classification_key || (row.is_oecb ? 'oecb' : row.is_for_procedure ? 'for_procedure' : 'non_oecb');
+            const catLabel = row.classification || (row.is_oecb ? 'OECB' : row.is_for_procedure ? 'For Procedure' : 'Non-OECB');
+            const catTheme = getCategoryTheme(catKey);
+            const stations = Array.isArray(row.station_turnarounds) ? row.station_turnarounds : [];
+            const clearedStationCount = stations.filter((st) => st.status === 'Cleared').length;
+
             return (
-                <tr key={row.id || row.enccode} className="hover:bg-slate-50/90 transition-colors">
-                    <td className="px-4 py-2.5 text-xs font-mono tabular-nums text-slate-500">
-                        {startOffset + idx + 1}
-                    </td>
-                    <td className="px-4 py-2.5">
-                        <div className="font-bold text-sm text-slate-900 leading-snug">{row.patient_name}</div>
-                        <div className="text-[11px] font-mono text-slate-500 truncate max-w-[230px]" title={row.enccode}>
-                            {row.enccode}
+                <tr key={row.id || row.enccode} className="hover:bg-slate-50/90 transition-colors align-top">
+                    {/* 1. Patient & Identifiers */}
+                    <td className="px-4 py-3">
+                        <div className="flex items-start gap-2">
+                            <span className="text-[11px] font-mono tabular-nums text-slate-400 pt-0.5 shrink-0 w-6">
+                                {startOffset + idx + 1}.
+                            </span>
+                            <div className="min-w-0">
+                                <div className="font-bold text-sm text-slate-900 leading-snug">{row.patient_name}</div>
+                                <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                    <span className="text-[11px] font-mono tabular-nums font-semibold text-slate-700 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded">
+                                        {row.hospital_number}
+                                    </span>
+                                    <span className="text-[11px] font-mono text-slate-500 truncate max-w-[190px]" title={row.enccode}>
+                                        {row.enccode}
+                                    </span>
+                                </div>
+                            </div>
                         </div>
                     </td>
-                    <td className="px-4 py-2.5 text-xs font-mono tabular-nums font-semibold text-slate-700 whitespace-nowrap">
-                        {row.hospital_number}
-                    </td>
-                    <td className="px-4 py-2.5">
-                        <div className="text-xs font-semibold text-teal-800">{row.room_ward}</div>
-                        <div className="flex flex-wrap items-center gap-1 mt-1">
-                            {(() => {
-                                const catKey = row.classification_key || (row.is_oecb ? 'oecb' : row.is_for_procedure ? 'for_procedure' : 'non_oecb');
-                                const catLabel = row.classification || (row.is_oecb ? 'OECB' : row.is_for_procedure ? 'For Procedure' : 'Non-OECB');
-                                const catTheme = getCategoryTheme(catKey);
-                                return (
-                                    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[11px] font-bold leading-none ${catTheme.badge}`}>
-                                        <span className={`w-1.5 h-1.5 rounded-full ${catTheme.dot}`} aria-hidden="true"></span>
-                                        <span>{catLabel}</span>
-                                    </span>
-                                );
-                            })()}
-                            {row.is_for_procedure && row.procedure_type && (
-                                <span className="inline-block px-1.5 py-0.5 rounded bg-indigo-100/70 text-indigo-900 border border-indigo-200 text-[11px] font-semibold leading-none">
-                                    {row.procedure_type}
-                                </span>
-                            )}
+
+                    {/* 2. Ward, Classification, Disposition & Status */}
+                    <td className="px-4 py-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-bold text-teal-800">{row.room_ward}</span>
+                            <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[11px] font-bold leading-none ${catTheme.badge}`}>
+                                <span className={`w-1.5 h-1.5 rounded-full ${catTheme.dot}`} aria-hidden="true"></span>
+                                <span>{catLabel}</span>
+                            </span>
                             {row.has_oxygen && (
                                 <span className="inline-block px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 border border-sky-200 text-[11px] font-bold leading-none">
                                     O2
                                 </span>
                             )}
                         </div>
+                        {row.is_for_procedure && row.procedure_type && (
+                            <div className="mt-1">
+                                <span className="inline-block px-1.5 py-0.5 rounded bg-indigo-100/70 text-indigo-900 border border-indigo-200 text-[11px] font-semibold leading-tight">
+                                    {row.procedure_type}
+                                </span>
+                            </div>
+                        )}
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                            <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-bold border ${dispTheme.badge}`}>
+                                <span className={`w-1.5 h-1.5 rounded-full ${dispTheme.dot}`} aria-hidden="true"></span>
+                                <span>{row.disposition}</span>
+                            </span>
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold border ${statusBadgeClass(row.overall_status)}`}>
+                                {row.overall_status}
+                            </span>
+                        </div>
                     </td>
-                    <td className="px-4 py-2.5 whitespace-nowrap">
-                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-bold border ${dispTheme.badge}`}>
-                            <span className={`w-1.5 h-1.5 rounded-full ${dispTheme.dot}`} aria-hidden="true"></span>
-                            <span>{row.disposition}</span>
-                        </span>
+
+                    {/* 3. Timeline & Billing Print */}
+                    <td className="px-4 py-3 text-xs tabular-nums">
+                        <dl className="space-y-1">
+                            <div className="flex items-baseline justify-between gap-3">
+                                <dt className="text-[11px] font-semibold text-slate-500 shrink-0">Routed</dt>
+                                <dd className="text-right text-slate-800 font-medium whitespace-nowrap">
+                                    {row.created_at_formatted}
+                                    <span className="text-[11px] text-slate-500 ml-1">({row.encoded_by})</span>
+                                </dd>
+                            </div>
+                            <div className="flex items-baseline justify-between gap-3">
+                                <dt className="text-[11px] font-semibold text-slate-500 shrink-0">Cleared</dt>
+                                <dd className="text-right whitespace-nowrap">
+                                    <span className={row.cleared_at_formatted && row.cleared_at_formatted !== '—' ? 'text-emerald-800 font-semibold' : 'text-slate-400'}>
+                                        {row.cleared_at_formatted || '—'}
+                                    </span>
+                                    {row.routing_turnaround_formatted && row.routing_turnaround_formatted !== '—' && (
+                                        <span className="ml-1.5 font-mono text-[11px] font-bold text-emerald-700">
+                                            ({row.routing_turnaround_formatted})
+                                        </span>
+                                    )}
+                                </dd>
+                            </div>
+                            <div className="flex items-baseline justify-between gap-3 pt-0.5 border-t border-slate-100">
+                                <dt className="text-[11px] font-semibold text-slate-500 shrink-0">Printed</dt>
+                                <dd className="text-right whitespace-nowrap">
+                                    {row.billing_printed_at_formatted && row.billing_printed_at_formatted !== '—' ? (
+                                        <>
+                                            <span className="font-semibold text-slate-900">{row.billing_printed_at_formatted}</span>
+                                            {row.billing_printed_by && row.billing_printed_by !== '—' && (
+                                                <span className="text-[11px] text-slate-500 ml-1">({row.billing_printed_by})</span>
+                                            )}
+                                            <span className="ml-1.5 font-mono text-[11px] font-bold text-teal-800">
+                                                Print {row.billing_print_turnaround_formatted} · Total {row.total_turnaround_formatted}
+                                            </span>
+                                        </>
+                                    ) : (
+                                        <span className="text-slate-400">Not yet printed</span>
+                                    )}
+                                </dd>
+                            </div>
+                        </dl>
                     </td>
-                    <td className="px-4 py-2.5 whitespace-nowrap">
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold border ${statusBadgeClass(row.overall_status)}`}>
-                            {row.overall_status}
-                        </span>
-                    </td>
-                    <td className="px-4 py-2.5 text-xs tabular-nums text-slate-600 whitespace-nowrap">
-                        {row.created_at_formatted}
-                    </td>
-                    <td className="px-4 py-2.5 text-xs text-slate-600">
-                        {row.encoded_by}
+
+                    {/* 4. Cost Center Turnarounds */}
+                    <td className="px-4 py-3">
+                        <div className="flex items-center justify-between gap-2 mb-1.5 text-[11px] tabular-nums">
+                            <span className="font-semibold text-slate-600">
+                                {clearedStationCount}/{stations.length} stations cleared
+                            </span>
+                            {row.routing_turnaround_formatted && row.routing_turnaround_formatted !== '—' && (
+                                <span className="font-mono font-bold text-emerald-800">
+                                    TAT {row.routing_turnaround_formatted}
+                                </span>
+                            )}
+                        </div>
+                        {stations.length > 0 ? (
+                            <div className="flex flex-wrap gap-1">
+                                {stations.map((st) => (
+                                    <span
+                                        key={st.department}
+                                        title={st.status === 'Cleared' ? `${st.department}: Cleared at ${st.cleared_at_formatted} by ${st.cleared_by}` : `${st.department}: Pending`}
+                                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-bold border whitespace-nowrap ${
+                                            st.status === 'Cleared'
+                                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                                        }`}
+                                    >
+                                        <span className="font-sans font-semibold">{shortStationLabel(st.department)}</span>
+                                        <span>{st.duration_formatted}</span>
+                                    </span>
+                                ))}
+                            </div>
+                        ) : (
+                            <span className="text-xs text-slate-400">—</span>
+                        )}
                     </td>
                 </tr>
             );
@@ -857,7 +952,7 @@ export default function BillingReportsPanel({ liveSyncTick = 0 }) {
             )}
 
             {/* Table Preview */}
-            <div className="flex-1 overflow-y-auto bg-white">
+            <div className="flex-1 overflow-auto bg-white">
                 {loading ? (
                     <div className="divide-y divide-slate-100" aria-busy="true" aria-label="Loading routed patient records">
                         {Array.from({ length: 8 }).map((_, idx) => (
@@ -918,14 +1013,10 @@ export default function BillingReportsPanel({ liveSyncTick = 0 }) {
                                     <table className="w-full text-left border-collapse">
                                         <thead>
                                             <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
-                                                <th className="px-4 py-2.5 w-14">#</th>
-                                                <th className="px-4 py-2.5">Patient Name ({filters.sort_dir === 'desc' ? 'Z–A' : 'A–Z'})</th>
-                                                <th className="px-4 py-2.5">Hospital #</th>
-                                                <th className="px-4 py-2.5">Ward &amp; Tags</th>
-                                                <th className="px-4 py-2.5">Disposition</th>
-                                                <th className="px-4 py-2.5">Status</th>
-                                                <th className="px-4 py-2.5">Routed Date</th>
-                                                <th className="px-4 py-2.5">Encoded By</th>
+                                                <th className="px-4 py-2.5 w-[24%]">Patient ({filters.sort_dir === 'desc' ? 'Z–A' : 'A–Z'})</th>
+                                                <th className="px-4 py-2.5 w-[20%]">Ward &amp; Status</th>
+                                                <th className="px-4 py-2.5 w-[26%]">Timeline &amp; Billing Print</th>
+                                                <th className="px-4 py-2.5 w-[30%]">Cost Center Turnarounds</th>
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-slate-100">
@@ -940,14 +1031,10 @@ export default function BillingReportsPanel({ liveSyncTick = 0 }) {
                     <table className="w-full text-left border-collapse">
                         <thead className="sticky top-0 bg-slate-50/95 backdrop-blur-sm shadow-sm z-10">
                             <tr className="border-b border-slate-200 text-[11px] font-bold uppercase text-slate-600">
-                                <th className="px-4 py-3 w-14">#</th>
-                                <th className="px-4 py-3">Patient Name ({filters.sort_dir === 'desc' ? 'Z–A' : 'A–Z'})</th>
-                                <th className="px-4 py-3">Hospital #</th>
-                                <th className="px-4 py-3">Originating Ward</th>
-                                <th className="px-4 py-3">Disposition</th>
-                                <th className="px-4 py-3">Status</th>
-                                <th className="px-4 py-3">Routed Date</th>
-                                <th className="px-4 py-3">Encoded By</th>
+                                <th className="px-4 py-3 w-[24%]">Patient ({filters.sort_dir === 'desc' ? 'Z–A' : 'A–Z'})</th>
+                                <th className="px-4 py-3 w-[20%]">Ward &amp; Status</th>
+                                <th className="px-4 py-3 w-[26%]">Timeline &amp; Billing Print</th>
+                                <th className="px-4 py-3 w-[30%]">Cost Center Turnarounds</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
@@ -1001,8 +1088,8 @@ export default function BillingReportsPanel({ liveSyncTick = 0 }) {
                         position: 'fixed',
                         top: '-10000px',
                         left: '-10000px',
-                        width: '210mm',
-                        height: '297mm',
+                        width: '297mm',
+                        height: '210mm',
                         border: 'none',
                     }}
                     title="Routed Patients Report Print Frame"

@@ -45,9 +45,12 @@ Route::middleware(['auth', 'verified'])->group(function () {
             return redirect()->route('supervisor.index');
         }
         
-        // --- 1. BILLING & CLAIMS LOGIC (INCLUDES HEAD OF BILLING & CLAIMS) ---
+        // --- 1. BILLING & CLAIMS AND QMO MONITOR LOGIC ---
         $deptLower = strtolower(trim($user->department ?? ''));
-        if (in_array($deptLower, ['billing & claims', 'billing', 'claims', 'billing and claims', 'head of billing & claims', 'head of billing and claims', 'billing head'], true)) {
+        if (
+            in_array($deptLower, ['billing & claims', 'billing', 'claims', 'billing and claims', 'head of billing & claims', 'head of billing and claims', 'billing head'], true)
+            || BillingController::isQualityManagement($user)
+        ) {
             return app(BillingController::class)->index(request());
         }
 
@@ -62,6 +65,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
                 ->orderBy('created_at', 'desc')
                 ->get()
                 ->keyBy('enccode');
+
+            $myClearedLogs = \App\Http\Controllers\ClearanceController::syncStaleClearanceLogsForDepartment(
+                $user->department,
+                $myClearedLogs
+            );
             
             $clearedEnccodes = $myClearedLogs->keys()->toArray();
 
@@ -189,57 +197,39 @@ Route::middleware(['auth', 'verified'])->group(function () {
                 ];
             });
 
-            return Inertia::render('Dashboard/CostCenter', [
+            $routedWardTarget = null;
+            if ($deptUpper === 'OR' || $deptUpper === 'OPERATING ROOM') {
+                $routedWardTarget = 'Emergency Room';
+            } elseif ($deptUpper === 'HDU' || $deptUpper === 'CKD' || str_contains($deptUpper, 'DIALYSIS')) {
+                $routedWardTarget = 'Outpatient';
+            }
+
+            $wardRoutingPayload = [];
+            if ($routedWardTarget !== null) {
+                $wardSearch = request('search');
+                [$wardActiveQueue, $wardClearedQueue] = \App\Http\Controllers\ClearanceController::getWardTrackerQueues($routedWardTarget);
+                $wardLookup = \App\Http\Controllers\ClearanceController::lookupPatientForRouting($wardSearch, $routedWardTarget);
+                $wardRoutingPayload = [
+                    'routingTargetWard' => $routedWardTarget,
+                    'searchQuery' => $wardSearch ?? '',
+                    'routedPatient' => $wardLookup['patient'],
+                    'routedActiveQueue' => $wardActiveQueue,
+                    'routedClearedQueue' => $wardClearedQueue,
+                ];
+            }
+
+            return Inertia::render('Dashboard/CostCenter', array_merge([
                 'department' => $user->department,
                 'departmentSchedule' => $departmentSchedule,
                 'todayDate' => now('Asia/Manila')->toDateString(),
                 'pendingPatients' => $pendingPatients,
                 'historyPatients' => $historyPatients 
-            ]);
+            ], $wardRoutingPayload));
         }
 
         // --- 3. LIVE WARD DASHBOARD LOGIC ---
         $search = request('search');
-        $patient = null;
-        $clearances = [];
-
-        $rawWardTransactions = \App\Models\ClearanceTransaction::where('room_ward', $user->department)
-            ->orderBy('updated_at', 'desc')
-            ->get();
-
-        foreach ($rawWardTransactions->where('overall_status', 'Routing in Progress') as $tx) {
-            \App\Http\Controllers\ClearanceController::recalculateStatus($tx->enccode);
-        }
-
-        $wardTransactions = \App\Models\ClearanceTransaction::where('room_ward', $user->department)
-            ->orderBy('updated_at', 'desc')
-            ->get();
-
-        $enccodes = $wardTransactions->pluck('enccode')->toArray();
-        $allLogs = \App\Models\ClearanceLog::whereIn('enccode', $enccodes)->get()->groupBy('enccode');
-        $allPendingRemarks = \App\Models\ClearancePendingRemark::whereIn('enccode', $enccodes)
-            ->with('user:id,name')
-            ->orderBy('updated_at', 'desc')
-            ->get()
-            ->groupBy('enccode');
-
-        $wardTransactions->transform(function($tx) use ($allLogs, $allPendingRemarks) {
-            $tx->cleared_departments = isset($allLogs[$tx->enccode]) 
-                ? $allLogs[$tx->enccode]->pluck('department')->toArray() 
-                : [];
-            $tx->pending_remarks = isset($allPendingRemarks[$tx->enccode])
-                ? $allPendingRemarks[$tx->enccode]->map(fn($r) => [
-                    'department' => $r->department,
-                    'remarks' => $r->remarks,
-                    'updated_by' => $r->user->name ?? 'Staff',
-                    'updated_at' => $r->updated_at?->toIso8601String(),
-                ])->values()->toArray()
-                : [];
-            return $tx;
-        });
-
-        $activeQueue = $wardTransactions->where('overall_status', 'Routing in Progress')->values();
-        $clearedQueue = $wardTransactions->where('overall_status', 'Cleared')->values();
+        [$activeQueue, $clearedQueue] = \App\Http\Controllers\ClearanceController::getWardTrackerQueues($user->department);
 
         // Incoming NICU Clearances when logged into NICU Ward
         $incomingNicuPending = [];
@@ -306,52 +296,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
                 ->values();
         }
 
-        if ($search) {
-            $encounter = DB::connection('ihomis')->table('henctr')
-                ->join('hperson', 'henctr.hpercode', '=', 'hperson.hpercode')
-                ->where('henctr.enccode', $search)
-                ->orWhere('henctr.hpercode', $search)
-                ->orderBy('henctr.encdate', 'desc')
-                ->select([
-                    'henctr.enccode',
-                    'henctr.hpercode',
-                    DB::raw("CONCAT(hperson.patlast, ', ', hperson.patfirst) as full_name") 
-                ])
-                ->first();
-
-            if ($encounter) {
-                $transaction = \App\Models\ClearanceTransaction::where('enccode', $encounter->enccode)->first();
-
-                $patient = [
-                    'enccode' => $encounter->enccode,
-                    'hpercode' => $encounter->hpercode,
-                    'name' => $encounter->full_name,
-                    'is_routed' => ($transaction && $transaction->overall_status !== 'Cancelled') ? true : false,
-                    'overall_status' => $transaction ? $transaction->overall_status : null,
-                    'can_reroute' => (bool) (
-                        $transaction
-                        && in_array($transaction->overall_status, ['Cleared', 'Archived'], true)
-                        && strcasecmp(trim((string) $transaction->room_ward), trim((string) $user->department)) === 0
-                    ),
-                    'reroute_count' => (int) ($transaction->reroute_count ?? 0),
-                    'reroute_reason' => $transaction ? $transaction->reroute_reason : null,
-                    'is_oecb' => $transaction ? (bool) $transaction->is_oecb : null,
-                    'is_for_procedure' => $transaction ? (bool) $transaction->is_for_procedure : false,
-                    'procedure_type' => $transaction ? ($transaction->procedure_type ?? '') : '',
-                    'arrival_datetime' => $transaction && $transaction->arrival_datetime 
-                        ? date('Y-m-d\TH:i', strtotime($transaction->arrival_datetime)) 
-                        : '',
-                    'disposition' => $transaction ? $transaction->disposition : '',
-                    'diagnosis' => $transaction ? ($transaction->diagnosis ?? '') : '',
-                    'requires_or' => (bool) ($transaction->requires_or ?? false),
-                    'requires_nicu' => (bool) ($transaction->requires_nicu ?? false),
-                ];
-
-                $clearances = \App\Models\ClearanceLog::where('enccode', $encounter->enccode)
-                    ->pluck('department')
-                    ->toArray();
-            }
-        }
+        $lookup = \App\Http\Controllers\ClearanceController::lookupPatientForRouting($search, $user->department);
+        $patient = $lookup['patient'];
+        $clearances = $lookup['clearances'];
 
         return Inertia::render('Dashboard/Ward', [
             'searchQuery' => $search ?? '',
@@ -395,6 +342,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/billing/reports/print', [BillingController::class, 'printRoutedReports'])->name('billing.reports.print');
     Route::get('/billing/reports/csv', [BillingController::class, 'exportRoutedReportsCsv'])->name('billing.reports.csv');
     Route::get('/billing/may-go-home', [BillingController::class, 'mayGoHomePatients'])->name('billing.may-go-home');
+    Route::post('/billing/clear-credit', [BillingController::class, 'clearCreditOffHours'])->name('billing.clear-credit');
 
     // --- CLEARANCE ROUTES ---
     Route::post('/transactions', [ClearanceController::class, 'storeTransaction'])->name('transactions.store');
@@ -403,7 +351,26 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('/clearance/reroute', [ClearanceController::class, 'rerouteTransaction'])->name('clearance.reroute');
     Route::get('/cost-center/reports/print', [ClearanceController::class, 'printCostCenterDailyReport'])->name('cost-center.reports.print');
     Route::post('/clearance/archive', function (Request $request) {
-        \App\Models\ClearanceTransaction::where('enccode', $request->enccode)->update(['overall_status' => 'Archived']);
+        if (BillingController::isQualityManagement($request->user())) {
+            abort(403, 'Quality Management Office access is strictly read-only.');
+        }
+
+        $tx = \App\Models\ClearanceTransaction::where('enccode', $request->enccode)->first();
+        if ($tx) {
+            $now = now();
+            $clearedAt = $tx->cleared_at
+                ?? \App\Models\ClearanceLog::where('enccode', $tx->enccode)->max('created_at')
+                ?? $tx->updated_at
+                ?? $now;
+
+            $tx->update([
+                'overall_status' => 'Archived',
+                'cleared_at' => $clearedAt,
+                'billing_received_at' => $now,
+                'billing_received_by' => $request->user()?->name,
+            ]);
+        }
+
         return back();
     })->name('clearance.archive');
     

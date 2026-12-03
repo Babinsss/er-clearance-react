@@ -88,8 +88,8 @@ class DepartmentOperatingHours
         if ($this->isCreditAndCollection($canonical)) {
             return $this->scheduleCache[$key] = [
                 'is_24_7' => false,
-                'open_time' => '07:00',
-                'close_time' => '18:30',
+                'open_time' => '08:00',
+                'close_time' => '17:00',
             ];
         }
 
@@ -131,9 +131,15 @@ class DepartmentOperatingHours
         }
         $lastDay = $endLocal->copy()->startOfDay();
 
+        $isCredit = $this->isCreditAndCollection($department);
         $effectiveSeconds = 0;
 
         while ($cursor->lte($lastDay)) {
+            if ($isCredit && $cursor->isWeekend()) {
+                $cursor->addDay();
+                continue;
+            }
+
             $windowStart = $cursor->copy()->setTime($openHour, $openMin, 0);
             $windowEnd = $cursor->copy()->setTime($closeHour, $closeMin, 0);
             if ($crossesMidnight) {
@@ -184,6 +190,9 @@ class DepartmentOperatingHours
         }
 
         $local = ($at ? Carbon::instance($at) : now())->timezone(self::TIMEZONE);
+        if ($this->isCreditAndCollection($department) && $local->isWeekend()) {
+            return false;
+        }
         [$openHour, $openMin] = $this->parseTime($schedule['open_time']);
         [$closeHour, $closeMin] = $this->parseTime($schedule['close_time']);
         $crossesMidnight = ($closeHour * 60 + $closeMin) <= ($openHour * 60 + $openMin);
@@ -244,9 +253,14 @@ class DepartmentOperatingHours
         $nextOpenLabel = null;
         if (!$isOpenNow) {
             $todayOpen = $local->copy()->setTime($openHour, $openMin, 0);
-            $nextOpenLabel = $local->lt($todayOpen)
-                ? "Opens {$openFormatted}"
-                : "Opens tomorrow {$openFormatted}";
+            $todayClose = $local->copy()->setTime($closeHour, $closeMin, 0);
+            if ($this->isCreditAndCollection($department) && ($local->isWeekend() || ($local->isFriday() && $local->gte($todayClose)))) {
+                $nextOpenLabel = "Opens Mon {$openFormatted}";
+            } else {
+                $nextOpenLabel = $local->lt($todayOpen)
+                    ? "Opens {$openFormatted}"
+                    : "Opens tomorrow {$openFormatted}";
+            }
         }
 
         return [

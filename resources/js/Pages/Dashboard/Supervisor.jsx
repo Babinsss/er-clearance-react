@@ -3,7 +3,7 @@ import { Head, router } from '@inertiajs/react';
 import PortalLayout from '@/Layouts/PortalLayout';
 import Modal from '@/Components/Modal';
 import ConfirmDialog from '@/Components/ConfirmDialog';
-import { getRequiredDepartments, isDepartmentCleared, supportsAdditionalClearance } from '@/utils/clearanceRouting';
+import { getRequiredDepartments, isDepartmentCleared, supportsAdditionalClearance, isErWard, formatArrivalInputValue, parseArrivalDate } from '@/utils/clearanceRouting';
 
 const PAGE_SIZE = 50;
 const DELAY_THRESHOLD_MIN = 30;
@@ -245,21 +245,15 @@ export default function SupervisorDashboard({ transactions = [], wards = [] }) {
 
     // Handlers
     const openEditModal = (tx) => {
-        let formattedArrival = '';
-        if (tx.arrival_datetime) {
-            const d = new Date(tx.arrival_datetime);
-            if (!isNaN(d.getTime())) {
-                const pad = (n) => String(n).padStart(2, '0');
-                formattedArrival = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-            }
-        }
+        const targetWard = tx.room_ward || (wards[0] || 'Emergency Room');
+        const formattedArrival = formatArrivalInputValue(tx.arrival_datetime, targetWard);
 
         setEditingPatient(tx);
         setFormErrors({});
         setPatientForm({
             hospital_number: tx.hospital_number || '',
             patient_name: tx.patient_name || '',
-            room_ward: tx.room_ward || (wards[0] || 'Emergency Room'),
+            room_ward: targetWard,
             arrival_datetime: formattedArrival,
             disposition: tx.disposition || 'Improved',
             overall_status: tx.overall_status || 'Routing in Progress',
@@ -626,13 +620,19 @@ export default function SupervisorDashboard({ transactions = [], wards = [] }) {
                                                             By <span className="font-semibold text-slate-700">{tx.encoded_by}</span>
                                                         </span>
                                                     )}
-                                                    {tx.arrival_datetime && (
-                                                        <span className="text-[11px] text-slate-500 block mt-0.5 tabular-nums">
-                                                            {supportsAdditionalClearance(tx.room_ward) ? 'Admitted' : 'Arrival'}:{' '}
-                                                            {new Date(tx.arrival_datetime).toLocaleDateString([], { month: 'short', day: 'numeric' })}{' '}
-                                                            {new Date(tx.arrival_datetime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                                        </span>
-                                                    )}
+                                                    {tx.arrival_datetime && (() => {
+                                                        const parsedArrival = parseArrivalDate(tx.arrival_datetime);
+                                                        if (!parsedArrival) return null;
+                                                        return (
+                                                            <span className="text-[11px] text-slate-500 block mt-0.5 tabular-nums">
+                                                                {isErWard(tx.room_ward) ? 'Arrival' : 'Admitted'}:{' '}
+                                                                {parsedArrival.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}
+                                                                {isErWard(tx.room_ward) && (
+                                                                    <> {parsedArrival.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</>
+                                                                )}
+                                                            </span>
+                                                        );
+                                                    })()}
                                                 </td>
 
                                                 {/* Status & Disposition */}
@@ -932,7 +932,14 @@ export default function SupervisorDashboard({ transactions = [], wards = [] }) {
                                     </label>
                                     <select
                                         value={patientForm.room_ward}
-                                        onChange={(e) => setPatientForm({ ...patientForm, room_ward: e.target.value })}
+                                        onChange={(e) => {
+                                            const nextWard = e.target.value;
+                                            setPatientForm((prev) => ({
+                                                ...prev,
+                                                room_ward: nextWard,
+                                                arrival_datetime: formatArrivalInputValue(prev.arrival_datetime, nextWard),
+                                            }));
+                                        }}
                                         className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-bold text-slate-700 focus:ring-teal-500 focus:border-teal-500"
                                         required
                                     >
@@ -947,10 +954,10 @@ export default function SupervisorDashboard({ transactions = [], wards = [] }) {
 
                                 <div>
                                     <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
-                                        {supportsAdditionalClearance(patientForm.room_ward) ? 'Date Admitted' : 'Arrival Date & Time'}
+                                        {isErWard(patientForm.room_ward) ? 'Arrival Date & Time' : 'Date Admitted'}
                                     </label>
                                     <input
-                                        type="datetime-local"
+                                        type={isErWard(patientForm.room_ward) ? 'datetime-local' : 'date'}
                                         value={patientForm.arrival_datetime}
                                         onChange={(e) => setPatientForm({ ...patientForm, arrival_datetime: e.target.value })}
                                         className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-teal-500 focus:border-teal-500"

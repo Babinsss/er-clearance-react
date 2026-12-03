@@ -32,6 +32,22 @@ class DailyHistoryDiagnosisRemarksTest extends TestCase
         $obTx = ClearanceTransaction::where('enccode', 'ENC-DX-OB-01')->firstOrFail();
         $this->assertSame('G1P1 Postpartum Normal Spontaneous Delivery', $obTx->diagnosis);
 
+        // Admitted ward can also route without encoding a diagnosis (optional) and accepts date-only admission
+        $this->actingAs($obUser)
+            ->post('/transactions', [
+                'enccode' => 'ENC-DX-OB-02',
+                'hospital_number' => '000000500009',
+                'patient_name' => 'MENDOZA, CLARA',
+                'arrival_datetime' => '2026-12-02',
+                'disposition' => 'Improved',
+                'diagnosis' => '',
+            ])
+            ->assertRedirect();
+
+        $obNoDxTx = ClearanceTransaction::where('enccode', 'ENC-DX-OB-02')->firstOrFail();
+        $this->assertNull($obNoDxTx->diagnosis);
+        $this->assertSame('2026-12-02 00:00:00', date('Y-m-d H:i:s', strtotime($obNoDxTx->arrival_datetime)));
+
         $erUser = User::factory()->create(['department' => 'Emergency Room']);
         $this->actingAs($erUser)
             ->post('/transactions', [

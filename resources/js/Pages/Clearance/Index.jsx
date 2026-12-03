@@ -28,10 +28,10 @@ export default function Index({ enccode, transaction = {}, labOrders = [], cardi
     const [errorDialogMessage, setErrorDialogMessage] = useState('');
 
     useEffect(() => {
-        setIsLabReady(labOrders.length === 0 || labOrders.every(order => order.status === 'S'));
-        setIsCardioReady(cardioOrders.length === 0 || cardioOrders.every(order => order.status === 'S'));
-        setIsRadioReady(radioOrders.length === 0 || radioOrders.every(order => order.status === 'S'));
-        setIsPharmacyReady(pharmacyOrders.length === 0 || pharmacyOrders.every(order => order.status === 'S'));
+        setIsLabReady(labOrders.length === 0 || labOrders.every(order => order.status === 'S' || order.status === 'P'));
+        setIsCardioReady(cardioOrders.length === 0 || cardioOrders.every(order => order.status === 'S' || order.status === 'P'));
+        setIsRadioReady(radioOrders.length === 0 || radioOrders.every(order => order.status === 'S' || order.status === 'P'));
+        setIsPharmacyReady(pharmacyOrders.length === 0 || pharmacyOrders.every(order => order.status === 'S' || order.status === 'P'));
     }, [labOrders, cardioOrders, radioOrders, pharmacyOrders]);
 
     // Triggers the beautiful UI modal instead of the browser alert
@@ -70,9 +70,13 @@ export default function Index({ enccode, transaction = {}, labOrders = [], cardi
 
     const StatusBadge = ({ status }) => (
         <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${
-            status === 'S' ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' : 'bg-rose-100 text-rose-800 border border-rose-200'
+            status === 'S'
+                ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                : status === 'P'
+                    ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                    : 'bg-rose-100 text-rose-800 border border-rose-200'
         }`}>
-            {status === 'S' ? 'SERVED' : 'UNSERVED'}
+            {status === 'S' ? 'SERVED' : status === 'P' ? 'PARTIAL' : 'UNSERVED'}
         </span>
     );
 

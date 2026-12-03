@@ -8,6 +8,7 @@ export default function PrintRoutedReport({
     categorySummary = [],
     filters = {},
     generatedAt = '',
+    isQmoUser = false,
 }) {
     const { auth } = usePage().props;
 
@@ -79,41 +80,60 @@ export default function PrintRoutedReport({
         <table className="w-full border-collapse text-left text-[11px]">
             <thead>
                 <tr className="bg-slate-100 border border-slate-400 text-slate-800 uppercase font-bold">
-                    <th className="border border-slate-300 px-2 py-1.5 w-10 text-center">#</th>
-                    <th className="border border-slate-300 px-2 py-1.5">Patient Name ({sortDir === 'desc' ? 'Z–A' : 'A–Z'})</th>
-                    <th className="border border-slate-300 px-2 py-1.5">Hospital #</th>
-                    <th className="border border-slate-300 px-2 py-1.5">Ward</th>
-                    <th className="border border-slate-300 px-2 py-1.5">Classification</th>
-                    <th className="border border-slate-300 px-2 py-1.5">Disposition</th>
-                    <th className="border border-slate-300 px-2 py-1.5">Status</th>
-                    <th className="border border-slate-300 px-2 py-1.5">Routed Date &amp; Time</th>
-                    <th className="border border-slate-300 px-2 py-1.5">Encoded By</th>
+                    <th className="border border-slate-300 px-2 py-1.5 w-8 text-center">#</th>
+                    <th className="border border-slate-300 px-2 py-1.5">Patient &amp; Hosp # ({sortDir === 'desc' ? 'Z–A' : 'A–Z'})</th>
+                    <th className="border border-slate-300 px-2 py-1.5">Ward &amp; Classification</th>
+                    <th className="border border-slate-300 px-2 py-1.5">Disposition &amp; Status</th>
+                    <th className="border border-slate-300 px-2 py-1.5">Routed &amp; Encoded</th>
+                    <th className="border border-slate-300 px-2 py-1.5">All Cleared &amp; Cost Center TAT</th>
+                    <th className="border border-slate-300 px-2 py-1.5">Billing Printed &amp; Total TAT</th>
                 </tr>
             </thead>
             <tbody>
                 {rows.map((row, idx) => {
                     const classification = row.classification || (row.is_oecb ? 'OECB' : row.is_for_procedure ? 'For Procedure' : 'Non-OECB');
+                    const ccSummary = (row.station_turnarounds || [])
+                        .map((st) => `${st.department}: ${st.duration_formatted}`)
+                        .join(' | ');
                     return (
-                        <tr key={row.id || row.enccode} className="break-inside-avoid">
-                            <td className="border border-slate-300 px-2 py-1 text-center font-mono tabular-nums">{idx + 1}</td>
-                            <td className="border border-slate-300 px-2 py-1 font-bold text-slate-900">{row.patient_name}</td>
-                            <td className="border border-slate-300 px-2 py-1 font-mono tabular-nums">{row.hospital_number}</td>
-                            <td className="border border-slate-300 px-2 py-1">
-                                {row.room_ward}
-                                {row.has_oxygen && (
-                                    <span className="ml-1 text-[11px] font-bold text-slate-700">(O2)</span>
-                                )}
+                        <tr key={row.id || row.enccode} className="break-inside-avoid align-top">
+                            <td className="border border-slate-300 px-2 py-1.5 text-center font-mono tabular-nums">{idx + 1}</td>
+                            <td className="border border-slate-300 px-2 py-1.5">
+                                <span className="block font-bold text-slate-900">{row.patient_name}</span>
+                                <span className="block font-mono tabular-nums text-[10px] text-slate-700">{row.hospital_number}</span>
                             </td>
-                            <td className="border border-slate-300 px-2 py-1 font-semibold">
-                                <span>{classification}</span>
+                            <td className="border border-slate-300 px-2 py-1.5">
+                                <span className="block font-semibold text-slate-900">
+                                    {row.room_ward}
+                                    {row.has_oxygen && <span className="ml-1 font-bold text-slate-700">(O2)</span>}
+                                </span>
+                                <span className="block text-[10px] font-semibold text-slate-700">{classification}</span>
                                 {row.is_for_procedure && row.procedure_type && (
-                                    <span className="block text-[10px] font-normal text-slate-700">{row.procedure_type}</span>
+                                    <span className="block text-[10px] text-slate-600">{row.procedure_type}</span>
                                 )}
                             </td>
-                            <td className="border border-slate-300 px-2 py-1 font-semibold">{row.disposition}</td>
-                            <td className="border border-slate-300 px-2 py-1">{row.overall_status}</td>
-                            <td className="border border-slate-300 px-2 py-1 tabular-nums whitespace-nowrap">{row.created_at_formatted}</td>
-                            <td className="border border-slate-300 px-2 py-1">{row.encoded_by}</td>
+                            <td className="border border-slate-300 px-2 py-1.5">
+                                <span className="block font-semibold text-slate-900">{row.disposition}</span>
+                                <span className="block text-[10px] text-slate-700">{row.overall_status}</span>
+                            </td>
+                            <td className="border border-slate-300 px-2 py-1.5 tabular-nums">
+                                <span className="block whitespace-nowrap">{row.created_at_formatted}</span>
+                                <span className="block text-[10px] text-slate-600">{row.encoded_by}</span>
+                            </td>
+                            <td className="border border-slate-300 px-2 py-1.5 tabular-nums">
+                                <span className="block whitespace-nowrap font-semibold">
+                                    {row.cleared_at_formatted || '—'} ({row.routing_turnaround_formatted || '—'})
+                                </span>
+                                {ccSummary && (
+                                    <span className="block text-[9.5px] text-slate-600 leading-snug mt-0.5">{ccSummary}</span>
+                                )}
+                            </td>
+                            <td className="border border-slate-300 px-2 py-1.5 tabular-nums">
+                                <span className="block whitespace-nowrap font-semibold">{row.billing_printed_at_formatted || '—'}</span>
+                                <span className="block text-[10px] text-slate-600">
+                                    {row.billing_printed_by || '—'} · Print: {row.billing_print_turnaround_formatted || '—'} · Total: {row.total_turnaround_formatted || '—'}
+                                </span>
+                            </td>
                         </tr>
                     );
                 })}
@@ -127,7 +147,7 @@ export default function PrintRoutedReport({
 
             <style dangerouslySetInnerHTML={{ __html: `
                 @media print {
-                    @page { size: A4 portrait; margin: 12mm; }
+                    @page { size: A4 landscape; margin: 10mm; }
                     html, body {
                         background: #ffffff !important;
                         -webkit-print-color-adjust: exact !important;
@@ -139,7 +159,7 @@ export default function PrintRoutedReport({
             ` }} />
 
             {/* Screen Action Toolbar */}
-            <div className="print:hidden max-w-5xl mx-auto mb-4 bg-white border border-slate-300 rounded-xl p-3 shadow-sm flex flex-wrap items-center justify-between gap-3">
+            <div className="print:hidden max-w-7xl mx-auto mb-4 bg-white border border-slate-300 rounded-xl p-3 shadow-sm flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
                     <Link
                         href="/billing"
@@ -192,7 +212,7 @@ export default function PrintRoutedReport({
             </div>
 
             {/* Printable Report Sheet */}
-            <div className="max-w-5xl mx-auto bg-white border border-slate-300 print:border-0 shadow-md print:shadow-none p-8 print:p-0">
+            <div className="max-w-7xl mx-auto bg-white border border-slate-300 print:border-0 shadow-md print:shadow-none p-8 print:p-0">
                 {/* Official Hospital Header */}
                 <div className="flex items-center justify-between border-b-2 border-slate-900 pb-4 mb-4">
                     <div className="flex items-center gap-3">
@@ -224,7 +244,7 @@ export default function PrintRoutedReport({
                             Roxas Memorial Provincial Hospital
                         </h1>
                         <p className="text-xs font-bold uppercase text-teal-800 mt-0.5">
-                            Billing &amp; Claims Section — Routed Patients Masterlist Report
+                            {isQmoUser ? 'Quality Management Office' : 'Billing & Claims Section'} — Routed Patients &amp; Turnaround Report
                         </p>
                     </div>
 

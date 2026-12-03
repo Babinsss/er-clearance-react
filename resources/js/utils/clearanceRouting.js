@@ -1,9 +1,14 @@
 /**
  * Shared ward-to-cost-center routing helpers for frontend views.
  */
+export function isErWard(wardStr) {
+    const ward = (wardStr || '').toLowerCase().trim();
+    return ward === 'emergency room' || ward === 'er' || ward.includes('emergency');
+}
+
 export function supportsAdditionalClearance(wardStr) {
     const ward = (wardStr || '').toLowerCase().trim();
-    const isEr = ward === 'emergency room' || ward === 'er' || ward.includes('emergency');
+    const isEr = isErWard(ward);
     const isOutpatient =
         ward.includes('outpatient') ||
         ward.includes('opd') ||
@@ -11,6 +16,28 @@ export function supportsAdditionalClearance(wardStr) {
         ward.includes('dialysis') ||
         ward.includes('hdu');
     return !isEr && !isOutpatient;
+}
+
+export function parseArrivalDate(value) {
+    if (!value) return null;
+    const raw = String(value).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+        const [y, m, d] = raw.split('-').map(Number);
+        return new Date(y, m - 1, d, 0, 0, 0);
+    }
+    const parsed = new Date(raw);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+export function formatArrivalInputValue(value, wardStr) {
+    const d = parseArrivalDate(value);
+    if (!d) return '';
+    const pad = (n) => String(n).padStart(2, '0');
+    const datePart = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    if (!isErWard(wardStr)) {
+        return datePart;
+    }
+    return `${datePart}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 export function getRequiredDepartments(wardStr, requiresOr = false, requiresNicu = false) {

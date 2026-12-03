@@ -4,7 +4,7 @@ import PortalLayout from '@/Layouts/PortalLayout';
 import TurnaroundChart from '@/Components/TurnaroundChart'; // <-- IMPORTED CHART
 import Modal from '@/Components/Modal';
 import ConfirmDialog from '@/Components/ConfirmDialog';
-import { supportsAdditionalClearance } from '@/utils/clearanceRouting';
+import { supportsAdditionalClearance, isErWard, formatArrivalInputValue } from '@/utils/clearanceRouting';
 
 export default function AdminDashboard({ staff = [], departments = [], transactions = [] }) {
     // Default to analytics tab so the chart is the first thing the Admin sees
@@ -214,20 +214,14 @@ export default function AdminDashboard({ staff = [], departments = [], transacti
     };
 
     const openEditPatientModal = (tx) => {
-        let formattedArrival = '';
-        if (tx.arrival_datetime) {
-            const d = new Date(tx.arrival_datetime);
-            if (!isNaN(d.getTime())) {
-                const pad = (n) => String(n).padStart(2, '0');
-                formattedArrival = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-            }
-        }
+        const targetWard = tx.room_ward || (departments.find(d => d.category === 'Ward')?.name || 'Emergency Room');
+        const formattedArrival = formatArrivalInputValue(tx.arrival_datetime, targetWard);
 
         setEditingPatient(tx);
         setPatientEditForm({
             hospital_number: tx.hospital_number || '',
             patient_name: tx.patient_name || '',
-            room_ward: tx.room_ward || (departments.find(d => d.category === 'Ward')?.name || 'Emergency Room'),
+            room_ward: targetWard,
             arrival_datetime: formattedArrival,
             disposition: tx.disposition || 'Improved',
             overall_status: tx.overall_status || 'Routing in Progress',
@@ -1010,7 +1004,14 @@ export default function AdminDashboard({ staff = [], departments = [], transacti
                                     </label>
                                     <select
                                         value={patientEditForm.room_ward}
-                                        onChange={e => setPatientEditForm({ ...patientEditForm, room_ward: e.target.value })}
+                                        onChange={e => {
+                                            const nextWard = e.target.value;
+                                            setPatientEditForm((prev) => ({
+                                                ...prev,
+                                                room_ward: nextWard,
+                                                arrival_datetime: formatArrivalInputValue(prev.arrival_datetime, nextWard),
+                                            }));
+                                        }}
                                         className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-bold text-slate-700 focus:ring-teal-500 focus:border-teal-500"
                                         required
                                     >
@@ -1022,10 +1023,10 @@ export default function AdminDashboard({ staff = [], departments = [], transacti
 
                                 <div>
                                     <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
-                                        {supportsAdditionalClearance(patientEditForm.room_ward) ? 'Date Admitted' : 'Arrival Date & Time'}
+                                        {isErWard(patientEditForm.room_ward) ? 'Arrival Date & Time' : 'Date Admitted'}
                                     </label>
                                     <input
-                                        type="datetime-local"
+                                        type={isErWard(patientEditForm.room_ward) ? 'datetime-local' : 'date'}
                                         value={patientEditForm.arrival_datetime}
                                         onChange={e => setPatientEditForm({ ...patientEditForm, arrival_datetime: e.target.value })}
                                         className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-teal-500 focus:border-teal-500"
