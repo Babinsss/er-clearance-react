@@ -1,8 +1,102 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { Head, router, Link, usePage } from '@inertiajs/react';
 import PortalLayout from '@/Layouts/PortalLayout';
 import Modal from '@/Components/Modal';
 import ConfirmDialog from '@/Components/ConfirmDialog';
+import { isAdmittedWard } from '@/utils/clearanceRouting';
+
+const StatusBadge = ({ status }) => (
+    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${
+        status === 'S'
+            ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+            : status === 'P'
+                ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                : 'bg-rose-100 text-rose-800 border border-rose-200'
+    }`}>
+        {status === 'S' ? 'SERVED' : status === 'P' ? 'PARTIAL' : 'UNSERVED'}
+    </span>
+);
+
+const DepartmentCard = ({ title, icon, colorTheme, isReady, orders, clearedDepartments, onClear }) => {
+    const isAlreadyCleared = clearedDepartments.includes(title);
+
+    const themes = {
+        blue: 'text-blue-700 bg-blue-50 border-blue-200 hover:bg-blue-600 focus:ring-blue-500',
+        purple: 'text-purple-700 bg-purple-50 border-purple-200 hover:bg-purple-600 focus:ring-purple-500',
+        red: 'text-rose-700 bg-rose-50 border-rose-200 hover:bg-rose-600 focus:ring-rose-500',
+        teal: 'text-teal-700 bg-teal-50 border-teal-200 hover:bg-teal-600 focus:ring-teal-500',
+        orange: 'text-orange-700 bg-orange-50 border-orange-200 hover:bg-orange-600 focus:ring-orange-500',
+        indigo: 'text-indigo-700 bg-indigo-50 border-indigo-200 hover:bg-indigo-600 focus:ring-indigo-500',
+    };
+    const activeTheme = themes[colorTheme];
+    const textColor = activeTheme.split(' ')[0];
+
+    return (
+        <div className={`relative bg-white rounded-xl shadow-sm border transition-all duration-200 ${
+            isAlreadyCleared ? 'border-gray-200 opacity-75' : `border-gray-200 hover:shadow-md`
+        }`}>
+            <div className={`flex flex-col sm:flex-row justify-between items-start sm:items-center p-5 border-b ${isAlreadyCleared ? 'bg-gray-50 rounded-t-xl' : ''}`}>
+                <div className="flex items-center space-x-3 mb-3 sm:mb-0">
+                    <div className={`p-2 rounded-lg ${isAlreadyCleared ? 'bg-gray-200 text-gray-500' : activeTheme.split(' ')[1] + ' ' + textColor}`}>
+                        {icon}
+                    </div>
+                    <div>
+                        <h2 className={`text-lg font-bold tracking-tight ${isAlreadyCleared ? 'text-gray-600' : 'text-gray-900'}`}>
+                            {title}
+                        </h2>
+                        <p className="text-sm text-gray-500 font-medium">
+                            {orders.length > 0 ? `${orders.length} Record(s)` : (title === 'CSR' ? 'Manual Verification' : 'No Records')}
+                        </p>
+                    </div>
+                </div>
+
+                <button
+                    onClick={() => onClear(title)}
+                    disabled={!isReady || isAlreadyCleared}
+                    className={`px-5 py-2.5 text-sm font-bold rounded-lg shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-offset-2 ${
+                        isAlreadyCleared
+                            ? 'bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed'
+                            : isReady
+                                ? `bg-[#0f172a] text-white hover:bg-slate-800 hover:shadow border border-transparent focus:ring-slate-900`
+                                : 'bg-gray-50 text-gray-400 border border-gray-200 cursor-not-allowed'
+                    }`}
+                >
+                    {isAlreadyCleared
+                        ? (
+                            <span className="flex items-center">
+                                <svg className="w-4 h-4 mr-2" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" /></svg>
+                                CLEARED
+                            </span>
+                        )
+                        : isReady
+                            ? `Clear ${title}`
+                            : 'Pending Results'
+                    }
+                </button>
+            </div>
+
+            <div className="p-0">
+                {orders.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center py-8 text-gray-400">
+                        <svg className="w-8 h-8 mb-2 opacity-50" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" /></svg>
+                        <span className="text-sm font-medium">No active orders</span>
+                    </div>
+                ) : (
+                    <ul className=" divide-y divide-gray-100">
+                        {orders.map((order, index) => (
+                            <li key={index} className="flex justify-between items-center py-3 px-5 hover:bg-gray-50 transition-colors">
+                                <span className={`text-sm font-medium ${isAlreadyCleared ? 'text-gray-500' : 'text-gray-800'}`}>
+                                    {order.item_description}
+                                </span>
+                                <StatusBadge status={order.status} />
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </div>
+        </div>
+    );
+};
 
 export default function Index({ enccode, transaction = {}, labOrders = [], cardioOrders = [], radioOrders = [], pharmacyOrders = [], creditOrders = [], clearedDepartments = [] }) {
     const { auth } = usePage().props;
@@ -11,10 +105,7 @@ export default function Index({ enccode, transaction = {}, labOrders = [], cardi
     const costCenters = ['Laboratory', 'Radiology', 'Pharmacy', 'Cardiopulmonary', 'CSR', 'OR', 'LR/DR', 'HDU', 'Credit and Collection'];
     const isCostCenter = costCenters.includes(userDept);
 
-    const wardStr = (transaction?.room_ward || '').toLowerCase();
-    const isEr = wardStr === 'emergency room' || wardStr === 'er' || wardStr.includes('emergency');
-    const isOutpatient = wardStr.includes('outpatient') || wardStr.includes('opd') || wardStr.includes('hemodialysis') || wardStr.includes('dialysis') || wardStr.includes('hdu');
-    const isAdmitted = !isEr && !isOutpatient;
+    const isAdmitted = isAdmittedWard(transaction?.room_ward);
     const totalRequired = isAdmitted ? 6 : 5;
 
     const [isLabReady, setIsLabReady] = useState(false);
@@ -66,99 +157,6 @@ export default function Index({ enccode, transaction = {}, labOrders = [], cardi
                 setErrorDialogMessage(serverMessage || 'An error occurred while communicating with the server. Please try again.');
             }
         });
-    };
-
-    const StatusBadge = ({ status }) => (
-        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${
-            status === 'S'
-                ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                : status === 'P'
-                    ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                    : 'bg-rose-100 text-rose-800 border border-rose-200'
-        }`}>
-            {status === 'S' ? 'SERVED' : status === 'P' ? 'PARTIAL' : 'UNSERVED'}
-        </span>
-    );
-
-    const DepartmentCard = ({ title, icon, colorTheme, isReady, orders, onClear }) => {
-        const isAlreadyCleared = clearedDepartments.includes(title);
-        
-        const themes = {
-            blue: 'text-blue-700 bg-blue-50 border-blue-200 hover:bg-blue-600 focus:ring-blue-500',
-            purple: 'text-purple-700 bg-purple-50 border-purple-200 hover:bg-purple-600 focus:ring-purple-500',
-            red: 'text-rose-700 bg-rose-50 border-rose-200 hover:bg-rose-600 focus:ring-rose-500',
-            teal: 'text-teal-700 bg-teal-50 border-teal-200 hover:bg-teal-600 focus:ring-teal-500',
-            orange: 'text-orange-700 bg-orange-50 border-orange-200 hover:bg-orange-600 focus:ring-orange-500',
-            indigo: 'text-indigo-700 bg-indigo-50 border-indigo-200 hover:bg-indigo-600 focus:ring-indigo-500',
-        };
-        const activeTheme = themes[colorTheme];
-        const textColor = activeTheme.split(' ')[0];
-
-        return (
-            <div className={`relative bg-white rounded-xl shadow-sm border transition-all duration-200 ${
-                isAlreadyCleared ? 'border-gray-200 opacity-75' : `border-gray-200 hover:shadow-md`
-            }`}>
-                <div className={`flex flex-col sm:flex-row justify-between items-start sm:items-center p-5 border-b ${isAlreadyCleared ? 'bg-gray-50 rounded-t-xl' : ''}`}>
-                    <div className="flex items-center space-x-3 mb-3 sm:mb-0">
-                        <div className={`p-2 rounded-lg ${isAlreadyCleared ? 'bg-gray-200 text-gray-500' : activeTheme.split(' ')[1] + ' ' + textColor}`}>
-                            {icon}
-                        </div>
-                        <div>
-                            <h2 className={`text-lg font-bold tracking-tight ${isAlreadyCleared ? 'text-gray-600' : 'text-gray-900'}`}>
-                                {title}
-                            </h2>
-                            <p className="text-sm text-gray-500 font-medium">
-                                {orders.length > 0 ? `${orders.length} Record(s)` : (title === 'CSR' ? 'Manual Verification' : 'No Records')}
-                            </p>
-                        </div>
-                    </div>
-                    
-                    <button 
-                        onClick={() => onClear(title)}
-                        disabled={!isReady || isAlreadyCleared}
-                        className={`px-5 py-2.5 text-sm font-bold rounded-lg shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-offset-2 ${
-                            isAlreadyCleared 
-                                ? 'bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed'
-                                : isReady 
-                                    ? `bg-[#0f172a] text-white hover:bg-slate-800 hover:shadow border border-transparent focus:ring-slate-900` 
-                                    : 'bg-gray-50 text-gray-400 border border-gray-200 cursor-not-allowed'
-                        }`}
-                    >
-                        {isAlreadyCleared 
-                            ? (
-                                <span className="flex items-center">
-                                    <svg className="w-4 h-4 mr-2" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" /></svg>
-                                    CLEARED
-                                </span>
-                            ) 
-                            : isReady 
-                                ? `Clear ${title}` 
-                                : 'Pending Results'
-                        }
-                    </button>
-                </div>
-
-                <div className="p-0">
-                    {orders.length === 0 ? (
-                        <div className="flex flex-col items-center justify-center py-8 text-gray-400">
-                            <svg className="w-8 h-8 mb-2 opacity-50" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" /></svg>
-                            <span className="text-sm font-medium">No active orders</span>
-                        </div>
-                    ) : (
-                        <ul className=" divide-y divide-gray-100">
-                            {orders.map((order, index) => (
-                                <li key={index} className="flex justify-between items-center py-3 px-5 hover:bg-gray-50 transition-colors">
-                                    <span className={`text-sm font-medium ${isAlreadyCleared ? 'text-gray-500' : 'text-gray-800'}`}>
-                                        {order.item_description}
-                                    </span>
-                                    <StatusBadge status={order.status} />
-                                </li>
-                            ))}
-                        </ul>
-                    )}
-                </div>
-            </div>
-        );
     };
 
     const icons = {
@@ -288,27 +286,27 @@ export default function Index({ enccode, transaction = {}, labOrders = [], cardi
 
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
                     {(!isCostCenter || userDept === 'Laboratory') && (
-                        <DepartmentCard title="Laboratory" icon={icons.lab} colorTheme="blue" isReady={isLabReady} orders={labOrders} onClear={openConfirm} />
+                        <DepartmentCard title="Laboratory" icon={icons.lab} colorTheme="blue" isReady={isLabReady} orders={labOrders} clearedDepartments={clearedDepartments} onClear={openConfirm} />
                     )}
                     
                     {(!isCostCenter || userDept === 'Radiology') && (
-                        <DepartmentCard title="Radiology" icon={icons.rad} colorTheme="purple" isReady={isRadioReady} orders={radioOrders} onClear={openConfirm} />
+                        <DepartmentCard title="Radiology" icon={icons.rad} colorTheme="purple" isReady={isRadioReady} orders={radioOrders} clearedDepartments={clearedDepartments} onClear={openConfirm} />
                     )}
 
                     {(!isCostCenter || userDept === 'Cardiopulmonary') && (
-                        <DepartmentCard title="Cardiopulmonary" icon={icons.cardio} colorTheme="red" isReady={isCardioReady} orders={cardioOrders} onClear={openConfirm} />
+                        <DepartmentCard title="Cardiopulmonary" icon={icons.cardio} colorTheme="red" isReady={isCardioReady} orders={cardioOrders} clearedDepartments={clearedDepartments} onClear={openConfirm} />
                     )}
 
                     {(!isCostCenter || userDept === 'Pharmacy') && (
-                        <DepartmentCard title="Pharmacy" icon={icons.pharmacy} colorTheme="teal" isReady={isPharmacyReady} orders={pharmacyOrders} onClear={openConfirm} />
+                        <DepartmentCard title="Pharmacy" icon={icons.pharmacy} colorTheme="teal" isReady={isPharmacyReady} orders={pharmacyOrders} clearedDepartments={clearedDepartments} onClear={openConfirm} />
                     )}
 
                     {(!isCostCenter || userDept === 'CSR') && (
-                        <DepartmentCard title="CSR" icon={icons.csr} colorTheme="orange" isReady={true} orders={[]} onClear={openConfirm} />
+                        <DepartmentCard title="CSR" icon={icons.csr} colorTheme="orange" isReady={true} orders={[]} clearedDepartments={clearedDepartments} onClear={openConfirm} />
                     )}
 
                     {((!isCostCenter && isAdmitted) || userDept === 'Credit and Collection') && (
-                        <DepartmentCard title="Credit and Collection" icon={icons.credit} colorTheme="indigo" isReady={true} orders={creditOrders} onClear={openConfirm} />
+                        <DepartmentCard title="Credit and Collection" icon={icons.credit} colorTheme="indigo" isReady={true} orders={creditOrders} clearedDepartments={clearedDepartments} onClear={openConfirm} />
                     )}
                 </div>
             </div>

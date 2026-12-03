@@ -1,11 +1,12 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { Suspense, lazy, useState, useEffect, useRef } from 'react';
 import { Head, router } from '@inertiajs/react';
 import PortalLayout from '@/Layouts/PortalLayout';
 import Modal from '@/Components/Modal';
 import axios from 'axios';
-import PromissoryMasterlist from '@/Components/PromissoryMasterlist';
-import CreditReportsModule from '@/Components/CreditReportsModule';
 import CostCenterWardRoutingWorkspace from '@/Components/CostCenterWardRoutingWorkspace';
+
+const PromissoryMasterlist = lazy(() => import('@/Components/PromissoryMasterlist'));
+const CreditReportsModule = lazy(() => import('@/Components/CreditReportsModule'));
 
 const QUICK_PENDING_REASONS = [
     'Unserved items / pending result',
@@ -58,7 +59,11 @@ export default function CostCenter({
     const ENABLE_CREDIT_PROMISSORY_MODULE = false;
 
     const previousQueueCount = useRef(pendingPatients.length);
-    const warnedPatients = useRef([]); 
+    const warnedPatients = useRef([]);
+    const latestStateRef = useRef({ pendingPatients, departmentSchedule, soundEnabled });
+    useEffect(() => {
+        latestStateRef.current = { pendingPatients, departmentSchedule, soundEnabled };
+    }, [pendingPatients, departmentSchedule, soundEnabled]);
 
     const todayCompletedCount = historyPatients.filter(
         (p) => (p.cleared_day || '') === fallbackToday
@@ -82,17 +87,19 @@ export default function CostCenter({
         return `${h}h ${m}m`;
     };
 
+    const getWaitMinutes = (dateString) => Math.max(0, Math.floor((Date.now() - new Date(dateString).getTime()) / (1000 * 60)));
+
     useEffect(() => {
         if (window.Echo) {
             window.Echo.channel('clearance-updates')
-                .listen('PatientRouted', (e) => {
-                    if (soundEnabled) {
+                .listen('PatientRouted', () => {
+                    if (latestStateRef.current.soundEnabled) {
                         new Audio('/sounds/notif.wav').play().catch(() => {});
                     }
-                    router.reload({ 
-                        only: ['pendingPatients', 'historyPatients'], 
-                        preserveScroll: true, 
-                        preserveState: true 
+                    router.reload({
+                        only: ['pendingPatients', 'historyPatients'],
+                        preserveScroll: true,
+                        preserveState: true,
                     });
                 });
         }
@@ -101,46 +108,46 @@ export default function CostCenter({
             const reloadOnly = canRouteWard
                 ? ['pendingPatients', 'historyPatients', 'departmentSchedule', 'routedActiveQueue', 'routedClearedQueue', 'routedPatient']
                 : ['pendingPatients', 'historyPatients', 'departmentSchedule'];
-            router.reload({ 
-                only: reloadOnly, 
-                preserveScroll: true, 
-                preserveState: true 
+            router.reload({
+                only: reloadOnly,
+                preserveScroll: true,
+                preserveState: true,
             });
 
-            if (departmentSchedule?.is_24_7 === false && departmentSchedule?.is_open_now === false) {
+            const { pendingPatients: currentPending, departmentSchedule: schedule, soundEnabled: sound } = latestStateRef.current;
+            if (schedule?.is_24_7 === false && schedule?.is_open_now === false) {
                 return;
             }
 
             let triggeredWarning = false;
-            pendingPatients.forEach(patient => {
+            currentPending.forEach(patient => {
                 const effectiveMinutes = typeof patient.effective_waiting_minutes === 'number'
                     ? patient.effective_waiting_minutes
                     : getWaitMinutes(patient.date);
 
                 if (effectiveMinutes >= 15 && !warnedPatients.current.includes(patient.enccode)) {
                     triggeredWarning = true;
-                    warnedPatients.current.push(patient.enccode); 
+                    warnedPatients.current.push(patient.enccode);
                 }
             });
 
-            if (triggeredWarning && soundEnabled) {
+            if (triggeredWarning && sound) {
                 new Audio('/sounds/notif.wav').play().catch(() => {});
             }
-        }, 5000); 
-
-        if (pendingPatients.length > previousQueueCount.current && soundEnabled) {
-            new Audio('/sounds/notif.wav').play().catch(() => {});
-        }
-        
-        previousQueueCount.current = pendingPatients.length;
+        }, 5000);
 
         return () => {
             clearInterval(pollInterval);
             if (window.Echo) window.Echo.leaveChannel('clearance-updates');
         };
-    }, [pendingPatients, department, departmentSchedule, soundEnabled]);
+    }, [department, canRouteWard]);
 
-    const getWaitMinutes = (dateString) => Math.max(0, Math.floor((Date.now() - new Date(dateString).getTime()) / (1000 * 60)));
+    useEffect(() => {
+        if (pendingPatients.length > previousQueueCount.current && soundEnabled) {
+            new Audio('/sounds/notif.wav').play().catch(() => {});
+        }
+        previousQueueCount.current = pendingPatients.length;
+    }, [pendingPatients.length, soundEnabled]);
 
     const openInspectModal = async (enccode) => {
         const matchedPending = pendingPatients.find((p) => p.enccode === enccode);
@@ -376,11 +383,15 @@ export default function CostCenter({
                     />
                 ) : ENABLE_CREDIT_PROMISSORY_MODULE && activeModule === 'promissory' ? (
                     <div className="flex-1 bg-white rounded-xl shadow-sm border border-slate-200 p-6 flex flex-col overflow-y-auto">
-                        <PromissoryMasterlist onOpenReports={() => setActiveModule('reports')} />
+                        <Suspense fallback={null}>
+                            <PromissoryMasterlist onOpenReports={() => setActiveModule('reports')} />
+                        </Suspense>
                     </div>
                 ) : ENABLE_CREDIT_PROMISSORY_MODULE && activeModule === 'reports' ? (
                     <div className="flex-1 bg-white rounded-xl shadow-sm border border-slate-200 p-6 flex flex-col overflow-y-auto">
-                        <CreditReportsModule onBackToMasterlist={() => setActiveModule('promissory')} />
+                        <Suspense fallback={null}>
+                            <CreditReportsModule onBackToMasterlist={() => setActiveModule('promissory')} />
+                        </Suspense>
                     </div>
                 ) : (
                 <div className="flex-1 bg-white rounded-xl shadow-sm border border-slate-200 flex flex-col overflow-hidden relative">
@@ -769,16 +780,16 @@ export default function CostCenter({
                                     )}
 
                                     {/* --- ER ALERTS BANNER --- */}
-                                    {(Boolean(modalData?.transaction?.is_oecb) || (!Boolean(modalData?.transaction?.is_oecb) && Boolean(modalData?.transaction?.is_for_procedure)) || (Boolean(modalData?.transaction?.has_oxygen) && department === 'Cardio Pulmo')) ? (
+                                    {(modalData?.transaction?.is_oecb || (!modalData?.transaction?.is_oecb && modalData?.transaction?.is_for_procedure) || (modalData?.transaction?.has_oxygen && department === 'Cardio Pulmo')) ? (
                                         <div className="p-4 bg-slate-50 border-b border-slate-200 flex flex-col gap-2">
-                                            {Boolean(modalData?.transaction?.is_oecb) ? (
+                                            {modalData?.transaction?.is_oecb ? (
                                                 <div className="bg-amber-100 border border-amber-300 text-amber-800 px-3 py-2 rounded-lg text-xs font-bold inline-flex items-center w-fit tracking-wide shadow-sm">
                                                     <svg className="w-4 h-4 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
                                                     OECB PATIENT
                                                 </div>
                                             ) : null}
 
-                                            {!Boolean(modalData?.transaction?.is_oecb) && Boolean(modalData?.transaction?.is_for_procedure) ? (
+                                            {!modalData?.transaction?.is_oecb && modalData?.transaction?.is_for_procedure ? (
                                                 <div className="bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-2 text-xs text-indigo-950 shadow-sm w-fit">
                                                     <span className="font-bold uppercase tracking-wide text-indigo-800 mr-1.5">Non-OECB · For Procedure:</span>
                                                     <span className="font-semibold">{modalData.transaction.procedure_type || 'Unspecified'}</span>

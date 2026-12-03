@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import axios from 'axios';
 import Modal from '@/Components/Modal';
 import ConfirmDialog from '@/Components/ConfirmDialog';
 
-export default function PromissoryMasterlist({ onSelectPatient = null, initialPatientName = '', onOpenReports = null }) {
+export default function PromissoryMasterlist({ initialPatientName = '', onOpenReports = null }) {
     const [notes, setNotes] = useState([]);
     const [stats, setStats] = useState({
         total_count: 0,
@@ -198,9 +198,44 @@ export default function PromissoryMasterlist({ onSelectPatient = null, initialPa
             discount: note.discount || '',
             dialysis_fee: note.dialysis_fee || '',
             guarantor_name: note.guarantor_name || '',
+            status: note.status || (Number(note.remaining_balance) <= 0 ? 'Settled' : 'Active'),
             remarks: note.remarks || ''
         });
         setIsEditModalOpen(true);
+    };
+
+    const computeRemainingBalance = (values, totalFa, fallbackBalance = 0) => {
+        const bill = parseFloat(values.hospital_bill_balance) || 0;
+        const pn = parseFloat(values.pn_amount) || 0;
+        const cashPaid = parseFloat(values.cash_paid) || 0;
+        const discount = parseFloat(values.discount) || 0;
+        if (bill > 0) {
+            return Math.max(0, Number((bill - totalFa - pn - cashPaid - discount).toFixed(2)));
+        }
+        if (pn > 0) {
+            return Math.max(0, Number((pn - totalFa - cashPaid - discount).toFixed(2)));
+        }
+        return fallbackBalance;
+    };
+
+    const applyUpdatedGrantors = (updated) => {
+        const totalFa = updated.reduce((sum, g) => sum + (parseFloat(g.amount) || 0), 0);
+        const summaryParts = updated
+            .filter(g => g.grantor && g.grantor.trim())
+            .map(g => {
+                const amt = parseFloat(g.amount) || 0;
+                return amt > 0
+                    ? `${g.grantor.trim()} (₱${amt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`
+                    : g.grantor.trim();
+            });
+
+        setForm({
+            ...form,
+            fa_grantors: updated,
+            fa_amount: totalFa > 0 ? totalFa : '',
+            fa_grantor: summaryParts.join(' / '),
+            remaining_balance: computeRemainingBalance(form, totalFa, form.remaining_balance)
+        });
     };
 
     const handleGrantorChange = (index, field, value) => {
@@ -209,35 +244,7 @@ export default function PromissoryMasterlist({ onSelectPatient = null, initialPa
             ...updated[index],
             [field]: value
         };
-
-        const totalFa = updated.reduce((sum, g) => sum + (parseFloat(g.amount) || 0), 0);
-        const summaryParts = updated
-            .filter(g => g.grantor && g.grantor.trim())
-            .map(g => {
-                const amt = parseFloat(g.amount) || 0;
-                return amt > 0 
-                    ? `${g.grantor.trim()} (₱${amt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`
-                    : g.grantor.trim();
-            });
-
-        const bill = parseFloat(form.hospital_bill_balance) || 0;
-        const pn = parseFloat(form.pn_amount) || 0;
-        const cashPaid = parseFloat(form.cash_paid) || 0;
-        const discount = parseFloat(form.discount) || 0;
-        let newRem = 0;
-        if (bill > 0) {
-            newRem = Math.max(0, Number((bill - totalFa - pn - cashPaid - discount).toFixed(2)));
-        } else if (pn > 0) {
-            newRem = Math.max(0, Number((pn - totalFa - cashPaid - discount).toFixed(2)));
-        }
-
-        setForm({
-            ...form,
-            fa_grantors: updated,
-            fa_amount: totalFa > 0 ? totalFa : '',
-            fa_grantor: summaryParts.join(' / '),
-            remaining_balance: (bill > 0 || pn > 0) ? newRem : form.remaining_balance
-        });
+        applyUpdatedGrantors(updated);
     };
 
     const handleAddGrantor = () => {
@@ -250,39 +257,10 @@ export default function PromissoryMasterlist({ onSelectPatient = null, initialPa
     const handleRemoveGrantor = (index) => {
         const current = form.fa_grantors || [];
         if (current.length <= 1) {
-            handleGrantorChange(0, 'grantor', '');
-            handleGrantorChange(0, 'amount', '');
+            applyUpdatedGrantors([{ ...current[0], grantor: '', amount: '' }]);
             return;
         }
-        const updated = current.filter((_, idx) => idx !== index);
-        const totalFa = updated.reduce((sum, g) => sum + (parseFloat(g.amount) || 0), 0);
-        const summaryParts = updated
-            .filter(g => g.grantor && g.grantor.trim())
-            .map(g => {
-                const amt = parseFloat(g.amount) || 0;
-                return amt > 0 
-                    ? `${g.grantor.trim()} (₱${amt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`
-                    : g.grantor.trim();
-            });
-
-        const bill = parseFloat(form.hospital_bill_balance) || 0;
-        const pn = parseFloat(form.pn_amount) || 0;
-        const cashPaid = parseFloat(form.cash_paid) || 0;
-        const discount = parseFloat(form.discount) || 0;
-        let newRem = 0;
-        if (bill > 0) {
-            newRem = Math.max(0, Number((bill - totalFa - pn - cashPaid - discount).toFixed(2)));
-        } else if (pn > 0) {
-            newRem = Math.max(0, Number((pn - totalFa - cashPaid - discount).toFixed(2)));
-        }
-
-        setForm({
-            ...form,
-            fa_grantors: updated,
-            fa_amount: totalFa > 0 ? totalFa : '',
-            fa_grantor: summaryParts.join(' / '),
-            remaining_balance: (bill > 0 || pn > 0) ? newRem : form.remaining_balance
-        });
+        applyUpdatedGrantors(current.filter((_, idx) => idx !== index));
     };
 
     const renderGrantorRow = (g, idx) => {
@@ -416,24 +394,12 @@ export default function PromissoryMasterlist({ onSelectPatient = null, initialPa
 
     const handleFinancialChange = (field, val) => {
         const next = { ...form, [field]: val };
-        const bill = parseFloat(field === 'hospital_bill_balance' ? val : next.hospital_bill_balance) || 0;
-        const pn = parseFloat(field === 'pn_amount' ? val : next.pn_amount) || 0;
         const totalFa = (next.fa_grantors && next.fa_grantors.length > 0)
             ? next.fa_grantors.reduce((sum, g) => sum + (parseFloat(g.amount) || 0), 0)
             : (parseFloat(next.fa_amount) || 0);
-        const cash = parseFloat(field === 'cash_paid' ? val : next.cash_paid) || 0;
-        const disc = parseFloat(field === 'discount' ? val : next.discount) || 0;
-
-        if (bill > 0) {
-            next.remaining_balance = Math.max(0, Number((bill - totalFa - pn - cash - disc).toFixed(2)));
-        } else if (pn > 0) {
-            next.remaining_balance = Math.max(0, Number((pn - totalFa - cash - disc).toFixed(2)));
-        } else {
-            next.remaining_balance = 0;
-        }
+        next.remaining_balance = computeRemainingBalance(next, totalFa, 0);
         setForm(next);
     };
-    const handleBillOrPnChange = handleFinancialChange;
 
     const preparePayload = (formData) => ({
         ...formData,
@@ -491,12 +457,12 @@ export default function PromissoryMasterlist({ onSelectPatient = null, initialPa
         if (!editingNote) return;
         setSubmitting(true);
         try {
-            await axios.put(`/credit-promissory/notes/${editingNote.id}`, {
+            await axios.put(`/credit-promissory/notes/${editingNote.id}`, preparePayload({
                 ...form,
                 remaining_balance: 0,
                 status: 'Settled',
                 remarks: (form.remarks ? form.remarks + ' | ' : '') + 'SETTLED on ' + new Date().toLocaleDateString()
-            });
+            }));
             showToast('Patient record marked as Settled!');
             setIsSettleConfirmOpen(false);
             setIsEditModalOpen(false);
@@ -992,7 +958,7 @@ export default function PromissoryMasterlist({ onSelectPatient = null, initialPa
                                             type="number"
                                             step="0.01"
                                             value={form.hospital_bill_balance}
-                                            onChange={e => handleBillOrPnChange('hospital_bill_balance', e.target.value)}
+                                            onChange={e => handleFinancialChange('hospital_bill_balance', e.target.value)}
                                             placeholder="0.00"
                                             className="w-full px-3 py-2 border border-slate-300 bg-white rounded-lg text-xs font-mono"
                                         />
@@ -1003,7 +969,7 @@ export default function PromissoryMasterlist({ onSelectPatient = null, initialPa
                                             type="number"
                                             step="0.01"
                                             value={form.pn_amount}
-                                            onChange={e => handleBillOrPnChange('pn_amount', e.target.value)}
+                                            onChange={e => handleFinancialChange('pn_amount', e.target.value)}
                                             placeholder="0.00"
                                             className="w-full px-3 py-2 border border-slate-300 bg-white rounded-lg text-xs font-mono"
                                         />
@@ -1361,7 +1327,7 @@ export default function PromissoryMasterlist({ onSelectPatient = null, initialPa
                                     <div>
                                         <label className="block text-slate-600 uppercase mb-1">Status</label>
                                         <select
-                                            value={form.remaining_balance <= 0 ? 'Settled' : 'Active'}
+                                            value={form.status || (form.remaining_balance <= 0 ? 'Settled' : 'Active')}
                                             onChange={e => setForm({...form, status: e.target.value})}
                                             className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
                                         >

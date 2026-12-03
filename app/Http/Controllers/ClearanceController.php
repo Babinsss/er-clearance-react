@@ -7,6 +7,7 @@ use App\Models\ClearancePendingRemark;
 use App\Models\ClearanceRerouteHistory;
 use App\Models\Department;
 use App\Services\DepartmentOperatingHours;
+use App\Services\DepartmentRoleResolver;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -16,6 +17,77 @@ use App\Models\ClearanceLog;
 
 class ClearanceController extends Controller
 {
+    public function tvQueue()
+    {
+        $baseQuery = ClearanceTransaction::where('overall_status', 'Cleared')
+            ->where('room_ward', 'Emergency Room');
+
+        $totalReadyCount = (clone $baseQuery)->count();
+        $readyForBilling = $baseQuery
+            ->orderBy('updated_at', 'desc')
+            ->take(8)
+            ->get();
+
+        return Inertia::render('Dashboard/TvDisplay', [
+            'patients' => $readyForBilling,
+            'totalReadyCount' => $totalReadyCount,
+        ]);
+    }
+
+    public function archiveTransaction(Request $request)
+    {
+        if (!BillingController::isBillingAccess($request->user())) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $validated = $request->validate([
+            'enccode' => 'required|string|exists:clearance_transactions,enccode',
+        ]);
+
+        $tx = ClearanceTransaction::where('enccode', $validated['enccode'])->firstOrFail();
+        if ($tx->overall_status === 'Cancelled') {
+            return back()->withErrors([
+                'archive' => 'Cancelled transactions cannot be archived.',
+            ]);
+        }
+
+        $now = now();
+        $clearedAt = $tx->cleared_at
+            ?? ClearanceLog::where('enccode', $tx->enccode)->max('created_at')
+            ?? $tx->updated_at
+            ?? $now;
+
+        $tx->update([
+            'overall_status' => 'Archived',
+            'cleared_at' => $clearedAt,
+            'billing_received_at' => $now,
+            'billing_received_by' => $request->user()?->name,
+        ]);
+
+        return back();
+    }
+
+    public function fetchSafe(Request $request)
+    {
+        return $this->show($request, $request->query('enccode'));
+    }
+
+    public function printDocument(Request $request)
+    {
+        $enccode = $request->query('enccode');
+        $transaction = ClearanceTransaction::where('enccode', $enccode)->firstOrFail();
+
+        $logs = ClearanceLog::where('enccode', $enccode)
+            ->join('users', 'clearance_logs.user_id', '=', 'users.id')
+            ->select('clearance_logs.department', 'users.name', 'clearance_logs.created_at')
+            ->get();
+
+        return Inertia::render('Clearance/PrintF07', [
+            'transaction' => $transaction,
+            'logs' => $logs,
+        ]);
+    }
+
     public function show(\Illuminate\Http\Request $request, $enccode)
     {
         $db = \Illuminate\Support\Facades\DB::connection('ihomis');
@@ -152,7 +224,6 @@ class ClearanceController extends Controller
                 'd.enccode as source_enccode',
                 'd.dodate as datelog',
                 'd.orcode as order_code',
-                'd.doctype as doc_type',
                 'd.pcchrgcod as charge_slip',
                 \Illuminate\Support\Facades\DB::raw("TRIM(cl2.cl1comb) as major_category"),
                 \Illuminate\Support\Facades\DB::raw("cl2.pharmaceutical as is_pharma"),
@@ -537,22 +608,46 @@ class ClearanceController extends Controller
             }
 
             $hpercodes = $routingCleared->pluck('hospital_number')->filter()->unique()->values()->all();
+            $encountersByHpercode = [];
             $candidateEncounters = $routingCleared->pluck('enccode')->all();
             if (!empty($hpercodes)) {
                 $extraEncounters = $db->table('henctr')
                     ->whereIn('hpercode', $hpercodes)
                     ->where('encdate', '>=', date('Y-m-d 00:00:00', strtotime($minClearedAt . ' -30 days')))
-                    ->pluck('enccode')
-                    ->all();
-                $candidateEncounters = array_values(array_unique(array_merge($candidateEncounters, $extraEncounters)));
+                    ->select('enccode', 'hpercode')
+                    ->get();
+                foreach ($extraEncounters as $encRow) {
+                    $encountersByHpercode[$encRow->hpercode][] = $encRow->enccode;
+                    $candidateEncounters[] = $encRow->enccode;
+                }
+                $candidateEncounters = array_values(array_unique($candidateEncounters));
             }
 
-            $hasRecentActivity = ($orderKey === 'pharmacyOrders' || $orderKey === 'csrOrders')
-                ? ($db->table('hrxo')->whereIn('enccode', $candidateEncounters)->where('dodate', '>', $minClearedAt)->exists()
-                    || $db->table('hdocord')->whereIn('enccode', $candidateEncounters)->where('dodate', '>', $minClearedAt)->exists())
-                : $db->table('hdocord')->whereIn('enccode', $candidateEncounters)->where('dodate', '>', $minClearedAt)->exists();
+            $maxDodateByEncounter = $db->table('hdocord')
+                ->whereIn('enccode', $candidateEncounters)
+                ->where('dodate', '>', $minClearedAt)
+                ->select('enccode', DB::raw('MAX(dodate) as max_dodate'))
+                ->groupBy('enccode')
+                ->pluck('max_dodate', 'enccode')
+                ->all();
 
-            if (!$hasRecentActivity) {
+            if ($orderKey === 'pharmacyOrders' || $orderKey === 'csrOrders') {
+                $rxMaxByEncounter = $db->table('hrxo')
+                    ->whereIn('enccode', $candidateEncounters)
+                    ->where('dodate', '>', $minClearedAt)
+                    ->select('enccode', DB::raw('MAX(dodate) as max_dodate'))
+                    ->groupBy('enccode')
+                    ->pluck('max_dodate', 'enccode')
+                    ->all();
+
+                foreach ($rxMaxByEncounter as $enc => $rxMax) {
+                    if (!isset($maxDodateByEncounter[$enc]) || $rxMax > $maxDodateByEncounter[$enc]) {
+                        $maxDodateByEncounter[$enc] = $rxMax;
+                    }
+                }
+            }
+
+            if (empty($maxDodateByEncounter)) {
                 return $clearedLogs;
             }
 
@@ -562,6 +657,21 @@ class ClearanceController extends Controller
                     continue;
                 }
                 $clearedAtStr = $log->created_at->timezone('Asia/Manila')->format('Y-m-d H:i:s');
+                $txnEncounters = array_unique(array_merge(
+                    [(string) $txn->enccode],
+                    $encountersByHpercode[$txn->hospital_number] ?? []
+                ));
+                $hasNewerOrder = false;
+                foreach ($txnEncounters as $enc) {
+                    if (isset($maxDodateByEncounter[$enc]) && (string) $maxDodateByEncounter[$enc] > $clearedAtStr) {
+                        $hasNewerOrder = true;
+                        break;
+                    }
+                }
+                if (!$hasNewerOrder) {
+                    continue;
+                }
+
                 $orders = $controller->collectDepartmentOrders($db, (string) $txn->enccode, $txn);
                 $deptItems = $orders[$orderKey] ?? [];
 
@@ -599,25 +709,37 @@ class ClearanceController extends Controller
             abort(403, 'Quality Management Office access is strictly read-only.');
         }
 
-        $request->validate([
-            'enccode' => 'required|string',
+        $validated = $request->validate([
+            'enccode' => 'required|string|exists:clearance_transactions,enccode',
             'department' => 'required|string',
         ]);
 
+        $userDept = trim((string) ($request->user()->department ?? ''));
+        if ($userDept !== 'ICT / Admin' && !BillingController::departmentsMatch($validated['department'], $userDept)) {
+            abort(403, 'You are not authorized to clear this department.');
+        }
+
+        $tx = ClearanceTransaction::where('enccode', $validated['enccode'])->firstOrFail();
+        if (in_array($tx->overall_status, ['Cancelled', 'Archived'], true)) {
+            return back()->withErrors([
+                'clearance' => 'Cannot clear a cancelled or archived transaction.',
+            ]);
+        }
+
         ClearanceLog::firstOrCreate([
-            'enccode' => $request->enccode,
-            'department' => $request->department,
+            'enccode' => $validated['enccode'],
+            'department' => $validated['department'],
         ], [
-            'user_id' => $request->user()->id, 
+            'user_id' => $request->user()->id,
         ]);
 
         // Clear any pending remarks for this department once it signs off
-        ClearancePendingRemark::where('enccode', $request->enccode)
+        ClearancePendingRemark::where('enccode', $validated['enccode'])
             ->get()
-            ->filter(fn ($remark) => BillingController::departmentsMatch($request->department, (string) $remark->department))
+            ->filter(fn ($remark) => BillingController::departmentsMatch($validated['department'], (string) $remark->department))
             ->each->delete();
 
-        self::recalculateStatus($request->enccode);
+        self::recalculateStatus($validated['enccode']);
 
         return back();
     }
@@ -840,62 +962,12 @@ class ClearanceController extends Controller
 
     private function isAdmittedWardDepartment(string $deptName): bool
     {
-        if ($deptName === '') {
-            return false;
-        }
-
-        $deptLower = strtolower(trim($deptName));
-
-        if ($deptName === 'ICT / Admin' || str_contains($deptLower, 'supervisor')) {
-            return false;
-        }
-
-        if (
-            in_array($deptLower, ['billing & claims', 'billing', 'claims', 'billing and claims', 'head of billing & claims', 'head of billing and claims', 'billing head'], true)
-            || str_contains($deptLower, 'billing')
-            || str_contains($deptLower, 'claims')
-        ) {
-            return false;
-        }
-
-        $deptRecord = Department::where('name', $deptName)->first();
-        if ($deptRecord && $deptRecord->category === 'Cost Center') {
-            return false;
-        }
-
-        $nonWardCostCenters = [
-            'Laboratory', 'Radiology', 'Pharmacy', 'Cardiopulmonary', 'CSR', 'Cardio Pulmo',
-            'OR', 'LR/DR', 'LR / DR', 'HDU', 'Operating Room', 'Delivery Room', 'Dialysis',
-            'Credit and Collection', 'Credit & Collection',
-        ];
-        if (in_array($deptName, $nonWardCostCenters, true)) {
-            return false;
-        }
-
-        $isErWard = $deptLower === 'emergency room' || $deptLower === 'er' || str_contains($deptLower, 'emergency');
-        $isOutpatientWard = str_contains($deptLower, 'outpatient')
-            || str_contains($deptLower, 'opd')
-            || str_contains($deptLower, 'hemodialysis')
-            || str_contains($deptLower, 'dialysis')
-            || str_contains($deptLower, 'hdu');
-
-        return !$isErWard && !$isOutpatientWard;
+        return DepartmentRoleResolver::isAdmittedWard($deptName);
     }
 
     private function isCostCenterDepartment(string $deptName): bool
     {
-        if ($deptName === '') {
-            return false;
-        }
-        $deptRecord = Department::where('name', $deptName)->first();
-        if ($deptRecord && $deptRecord->category === 'Cost Center') {
-            return true;
-        }
-        if (BillingController::resolveCanonicalCostCenter($deptName) !== null) {
-            return true;
-        }
-        $costCenters = ['Laboratory', 'Radiology', 'Pharmacy', 'Cardiopulmonary', 'CSR', 'Cardio Pulmo', 'OR', 'LR/DR', 'LR / DR', 'HDU', 'Operating Room', 'Delivery Room', 'Dialysis', 'Credit and Collection', 'Credit & Collection'];
-        return in_array($deptName, $costCenters, true);
+        return DepartmentRoleResolver::isCostCenter($deptName, true);
     }
     
     public function storeTransaction(Request $request)
@@ -985,20 +1057,16 @@ class ClearanceController extends Controller
      */
     public static function getWardTrackerQueues(string $wardName): array
     {
-        $rawWardTransactions = ClearanceTransaction::where('room_ward', $wardName)
-            ->orderBy('updated_at', 'desc')
-            ->get();
-
-        foreach ($rawWardTransactions->where('overall_status', 'Routing in Progress') as $tx) {
-            self::recalculateStatus($tx->enccode);
-        }
-
         $wardTransactions = ClearanceTransaction::where('room_ward', $wardName)
             ->orderBy('updated_at', 'desc')
             ->get();
 
         $enccodes = $wardTransactions->pluck('enccode')->toArray();
         $allLogs = ClearanceLog::whereIn('enccode', $enccodes)->get()->groupBy('enccode');
+
+        foreach ($wardTransactions->where('overall_status', 'Routing in Progress') as $tx) {
+            self::recalculateStatus($tx->enccode, $tx, $allLogs->get($tx->enccode, collect()));
+        }
         $allPendingRemarks = ClearancePendingRemark::whereIn('enccode', $enccodes)
             ->with('user:id,name')
             ->orderBy('updated_at', 'desc')
@@ -1090,9 +1158,9 @@ class ClearanceController extends Controller
         return ['patient' => $patient, 'clearances' => $clearances];
     }
 
-    public static function recalculateStatus($enccode)
+    public static function recalculateStatus($enccode, ?ClearanceTransaction $transaction = null, $patientLogs = null)
     {
-        $transaction = ClearanceTransaction::where('enccode', $enccode)->first();
+        $transaction ??= ClearanceTransaction::where('enccode', $enccode)->first();
         if (!$transaction) {
             return;
         }
@@ -1108,7 +1176,7 @@ class ClearanceController extends Controller
             (bool) $transaction->requires_nicu
         );
 
-        $patientLogs = ClearanceLog::where('enccode', $enccode)->get();
+        $patientLogs ??= ClearanceLog::where('enccode', $enccode)->get();
 
         $missing = [];
         foreach ($requiredDepartments as $req) {

@@ -1,7 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { router } from '@inertiajs/react';
-import Modal from '@/Components/Modal';
-import { getRequiredDepartments, isDepartmentCleared, findDepartmentRemark, formatArrivalInputValue } from '@/utils/clearanceRouting';
+import OxygenRemarksModal from '@/Components/OxygenRemarksModal';
+import WardErFlagsSection from '@/Components/WardErFlagsSection';
+import useWardRoutingForm from '@/hooks/useWardRoutingForm';
+import { getRequiredDepartments, isDepartmentCleared, findDepartmentRemark } from '@/utils/clearanceRouting';
 
 export default function CostCenterWardRoutingWorkspace({
     department,
@@ -13,175 +13,39 @@ export default function CostCenterWardRoutingWorkspace({
     onToast,
 }) {
     const isErTarget = targetWard === 'Emergency Room';
-    const [activeTab, setActiveTab] = useState('active');
-    const [queueSearch, setQueueSearch] = useState('');
-    const [isRouting, setIsRouting] = useState(false);
-    const [isSearching, setIsSearching] = useState(false);
-    const [showOxygenModal, setShowOxygenModal] = useState(false);
-    const [highlightedEnccode, setHighlightedEnccode] = useState(null);
-
-    const cardRefs = useRef({});
-    const prevPatientCode = useRef(null);
-
-    const [form, setForm] = useState({
-        hospital_number: searchQuery || '',
-        patient_name: patient?.name || '',
-        arrival_datetime: formatArrivalInputValue(patient?.arrival_datetime, targetWard),
-        disposition: patient?.disposition || '',
-        is_oecb: '',
-        is_for_procedure: '',
-        procedure_type: '',
-        has_oxygen: '',
-        oxygen_remarks: '',
+    const {
+        activeTab,
+        setActiveTab,
+        queueSearch,
+        setQueueSearch,
+        isRouting,
+        isSearching,
+        showOxygenModal,
+        setShowOxygenModal,
+        highlightedEnccode,
+        cardRefs,
+        form,
+        setForm,
+        handleOxygenToggle,
+        handleRoutePatient,
+        trimmedQueueSearch,
+        filteredDisplayQueue,
+        hasSearchedNoMatch,
+        routedInQueue: routedInTargetQueue,
+        handleViewInQueue,
+    } = useWardRoutingForm({
+        targetWard,
+        searchQuery,
+        patient,
+        activeQueue,
+        clearedQueue,
+        includeErFlagsInPayload: isErTarget,
+        onSuccess: () => onToast?.(`${targetWard} patient successfully routed for clearance!`, false),
+        onError: (errors) => {
+            const serverMessage = Object.values(errors || {}).flat().find(Boolean);
+            onToast?.(serverMessage || `Failed to route ${targetWard} patient. Check inputs.`, true);
+        },
     });
-
-    useEffect(() => {
-        if (form.hospital_number.length > 5 && form.hospital_number !== searchQuery) {
-            setIsSearching(true);
-            const timer = setTimeout(() => {
-                router.get('/', { search: form.hospital_number }, {
-                    preserveState: true,
-                    preserveScroll: true,
-                    onFinish: () => setIsSearching(false),
-                });
-            }, 500);
-            return () => clearTimeout(timer);
-        } else if (form.hospital_number.length <= 5) {
-            setIsSearching(false);
-        }
-    }, [form.hospital_number, searchQuery]);
-
-    useEffect(() => {
-        if (patient) {
-            if (patient.enccode !== prevPatientCode.current) {
-                setForm((prev) => ({
-                    ...prev,
-                    patient_name: patient.name,
-                    arrival_datetime: formatArrivalInputValue(patient.arrival_datetime, targetWard),
-                    disposition: patient.disposition || '',
-                    is_oecb: '',
-                    is_for_procedure: '',
-                    procedure_type: '',
-                    has_oxygen: '',
-                    oxygen_remarks: '',
-                }));
-                prevPatientCode.current = patient.enccode;
-                setIsSearching(false);
-            }
-        } else {
-            if (prevPatientCode.current !== null) {
-                setForm((prev) => ({
-                    ...prev,
-                    patient_name: '',
-                    arrival_datetime: '',
-                    disposition: '',
-                    is_oecb: '',
-                    is_for_procedure: '',
-                    procedure_type: '',
-                    has_oxygen: '',
-                    oxygen_remarks: '',
-                }));
-            }
-            prevPatientCode.current = null;
-        }
-    }, [patient]);
-
-    useEffect(() => {
-        if (!highlightedEnccode) return;
-        const timer = setTimeout(() => setHighlightedEnccode(null), 3500);
-        return () => clearTimeout(timer);
-    }, [highlightedEnccode]);
-
-    const handleOxygenToggle = (e) => {
-        const val = e.target.value;
-        setForm((prev) => ({ ...prev, has_oxygen: val }));
-        if (val === 'Yes') {
-            setShowOxygenModal(true);
-        } else {
-            setForm((prev) => ({ ...prev, oxygen_remarks: '' }));
-        }
-    };
-
-    const handleRoutePatient = (e) => {
-        e.preventDefault();
-        setIsRouting(true);
-
-        const payload = {
-            enccode: patient?.enccode,
-            hospital_number: form.hospital_number,
-            patient_name: form.patient_name,
-            arrival_datetime: form.arrival_datetime,
-            disposition: form.disposition,
-        };
-
-        if (isErTarget) {
-            payload.is_oecb = form.is_oecb === 'Yes';
-            payload.is_for_procedure = form.is_oecb === 'No' && form.is_for_procedure === 'Yes';
-            payload.procedure_type = payload.is_for_procedure ? form.procedure_type : '';
-            payload.has_oxygen = form.has_oxygen === 'Yes';
-            payload.oxygen_remarks = form.oxygen_remarks;
-        }
-
-        router.post('/transactions', payload, {
-            preserveScroll: true,
-            onSuccess: () => {
-                setIsRouting(false);
-                prevPatientCode.current = null;
-                setForm({
-                    hospital_number: '',
-                    patient_name: '',
-                    arrival_datetime: '',
-                    disposition: '',
-                    is_oecb: '',
-                    is_for_procedure: '',
-                    procedure_type: '',
-                    has_oxygen: '',
-                    oxygen_remarks: '',
-                });
-                onToast?.(`${targetWard} patient successfully routed for clearance!`, false);
-            },
-            onError: (errors) => {
-                setIsRouting(false);
-                const serverMessage = Object.values(errors || {}).flat().find(Boolean);
-                onToast?.(serverMessage || `Failed to route ${targetWard} patient. Check inputs.`, true);
-            },
-        });
-    };
-
-    const displayQueue = activeTab === 'active' ? activeQueue : clearedQueue;
-    const trimmedQueueSearch = queueSearch.trim().toLowerCase();
-    const filteredDisplayQueue = trimmedQueueSearch
-        ? displayQueue.filter((tx) =>
-            (tx.patient_name || '').toLowerCase().includes(trimmedQueueSearch) ||
-            (tx.hospital_number || '').toLowerCase().includes(trimmedQueueSearch) ||
-            (tx.enccode || '').toLowerCase().includes(trimmedQueueSearch) ||
-            (tx.disposition || '').toLowerCase().includes(trimmedQueueSearch)
-        )
-        : displayQueue;
-
-    const hasSearchedNoMatch = Boolean(
-        !isSearching &&
-        searchQuery &&
-        patient === null &&
-        form.hospital_number.trim() === searchQuery.trim()
-    );
-
-    const routedInActive = patient?.is_routed ? activeQueue.find((tx) => tx.enccode === patient.enccode) : null;
-    const routedInCleared = patient?.is_routed ? clearedQueue.find((tx) => tx.enccode === patient.enccode) : null;
-    const routedInTargetQueue = Boolean(routedInActive || routedInCleared);
-
-    const handleViewInQueue = () => {
-        if (!patient?.enccode) return;
-        setQueueSearch('');
-        setActiveTab(routedInCleared ? 'completed' : 'active');
-        setHighlightedEnccode(patient.enccode);
-        setTimeout(() => {
-            const el = cardRefs.current[patient.enccode];
-            if (el) {
-                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            }
-        }, 80);
-    };
 
     return (
         <div className="flex-1 flex flex-col lg:flex-row gap-6 min-w-0">
@@ -279,131 +143,13 @@ export default function CostCenterWardRoutingWorkspace({
                     </div>
 
                     {isErTarget && (
-                        <div className="bg-slate-50 p-4 rounded-lg border border-slate-200 space-y-4">
-                            <div>
-                                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-2">
-                                    Is this an OECB Patient? <span className="text-rose-500 text-sm">*</span>
-                                </label>
-                                <div className="flex gap-6">
-                                    <label className="flex items-center space-x-2 cursor-pointer">
-                                        <input
-                                            type="radio"
-                                            name="cc_er_is_oecb"
-                                            value="Yes"
-                                            checked={form.is_oecb === 'Yes'}
-                                            onChange={(e) => setForm({ ...form, is_oecb: e.target.value, is_for_procedure: '', procedure_type: '' })}
-                                            className="w-4 h-4 text-teal-600 focus:ring-teal-500 border-slate-300"
-                                            required
-                                        />
-                                        <span className="text-sm font-bold text-slate-700 uppercase">Yes</span>
-                                    </label>
-                                    <label className="flex items-center space-x-2 cursor-pointer">
-                                        <input
-                                            type="radio"
-                                            name="cc_er_is_oecb"
-                                            value="No"
-                                            checked={form.is_oecb === 'No'}
-                                            onChange={(e) => setForm({ ...form, is_oecb: e.target.value })}
-                                            className="w-4 h-4 text-teal-600 focus:ring-teal-500 border-slate-300"
-                                            required
-                                        />
-                                        <span className="text-sm font-bold text-slate-700 uppercase">No</span>
-                                    </label>
-                                </div>
-                            </div>
-
-                            {form.is_oecb === 'No' && (
-                                <div className="pt-3 border-t border-slate-200 space-y-3">
-                                    <div>
-                                        <label className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-2">
-                                            Is this for Procedure? <span className="text-rose-500 text-sm">*</span>
-                                        </label>
-                                        <div className="flex gap-6">
-                                            <label className="flex items-center space-x-2 cursor-pointer">
-                                                <input
-                                                    type="radio"
-                                                    name="cc_er_is_for_procedure"
-                                                    value="Yes"
-                                                    checked={form.is_for_procedure === 'Yes'}
-                                                    onChange={(e) => setForm({ ...form, is_for_procedure: e.target.value })}
-                                                    className="w-4 h-4 text-teal-600 focus:ring-teal-500 border-slate-300"
-                                                    required
-                                                />
-                                                <span className="text-sm font-bold text-slate-700 uppercase">Yes</span>
-                                            </label>
-                                            <label className="flex items-center space-x-2 cursor-pointer">
-                                                <input
-                                                    type="radio"
-                                                    name="cc_er_is_for_procedure"
-                                                    value="No"
-                                                    checked={form.is_for_procedure === 'No'}
-                                                    onChange={(e) => setForm({ ...form, is_for_procedure: e.target.value, procedure_type: '' })}
-                                                    className="w-4 h-4 text-teal-600 focus:ring-teal-500 border-slate-300"
-                                                    required
-                                                />
-                                                <span className="text-sm font-bold text-slate-700 uppercase">No</span>
-                                            </label>
-                                        </div>
-                                    </div>
-
-                                    {form.is_for_procedure === 'Yes' && (
-                                        <div>
-                                            <label htmlFor="cc-er-procedure-type" className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-1.5">
-                                                Type of Procedure <span className="text-rose-500">*</span>
-                                            </label>
-                                            <input
-                                                id="cc-er-procedure-type"
-                                                type="text"
-                                                maxLength={255}
-                                                value={form.procedure_type}
-                                                onChange={(e) => setForm({ ...form, procedure_type: e.target.value })}
-                                                placeholder="e.g. Suturing, I&D, Cast Application..."
-                                                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
-                                                required
-                                            />
-                                        </div>
-                                    )}
-                                </div>
-                            )}
-
-                            <div className="pt-3 border-t border-slate-200">
-                                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-2">
-                                    Has Oxygen Charges? <span className="text-rose-500 text-sm">*</span>
-                                </label>
-                                <div className="flex gap-6">
-                                    <label className="flex items-center space-x-2 cursor-pointer">
-                                        <input
-                                            type="radio"
-                                            name="cc_er_has_oxygen"
-                                            value="Yes"
-                                            checked={form.has_oxygen === 'Yes'}
-                                            onChange={handleOxygenToggle}
-                                            className="w-4 h-4 text-teal-600 focus:ring-teal-500 border-slate-300"
-                                            required
-                                        />
-                                        <span className="text-sm font-bold text-slate-700 uppercase">Yes</span>
-                                    </label>
-                                    <label className="flex items-center space-x-2 cursor-pointer">
-                                        <input
-                                            type="radio"
-                                            name="cc_er_has_oxygen"
-                                            value="No"
-                                            checked={form.has_oxygen === 'No'}
-                                            onChange={handleOxygenToggle}
-                                            className="w-4 h-4 text-teal-600 focus:ring-teal-500 border-slate-300"
-                                            required
-                                        />
-                                        <span className="text-sm font-bold text-slate-700 uppercase">No</span>
-                                    </label>
-                                </div>
-
-                                {form.has_oxygen === 'Yes' && form.oxygen_remarks && (
-                                    <div className="mt-3 text-xs font-medium text-sky-800 bg-sky-50 p-2.5 rounded border border-sky-200 italic line-clamp-2">
-                                        "{form.oxygen_remarks}"
-                                    </div>
-                                )}
-                            </div>
-                        </div>
+                        <WardErFlagsSection
+                            form={form}
+                            setForm={setForm}
+                            onOxygenToggle={handleOxygenToggle}
+                            radioPrefix="cc_er"
+                            procedureInputId="cc-er-procedure-type"
+                        />
                     )}
 
                     <div className="pt-2 border-t border-slate-100">
@@ -612,53 +358,16 @@ export default function CostCenterWardRoutingWorkspace({
             </div>
 
             {isErTarget && (
-                <Modal
+                <OxygenRemarksModal
                     show={showOxygenModal}
-                    onClose={() => setShowOxygenModal(false)}
-                    maxWidth="md"
-                    zIndexClass="z-[400]"
-                >
-                    <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-                        <h3 className="text-lg font-bold text-slate-800">Oxygen Remarks</h3>
-                        <button
-                            type="button"
-                            aria-label="Close modal"
-                            onClick={() => setShowOxygenModal(false)}
-                            className="text-slate-400 hover:text-slate-600 p-1 rounded-lg transition-colors"
-                        >
-                            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
-                        </button>
-                    </div>
-                    <div className="p-6">
-                        <label className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-2">
-                            Provide notes for Cardio Pulmo
-                        </label>
-                        <textarea
-                            rows="4"
-                            value={form.oxygen_remarks}
-                            onChange={(e) => setForm({ ...form, oxygen_remarks: e.target.value })}
-                            placeholder="e.g., Used 1 tank for 4 hours..."
-                            className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-teal-500 resize-none"
-                            autoFocus
-                        />
-                        <div className="mt-4 flex justify-end gap-3">
-                            <button
-                                type="button"
-                                onClick={() => { setForm({ ...form, has_oxygen: 'No', oxygen_remarks: '' }); setShowOxygenModal(false); }}
-                                className="px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setShowOxygenModal(false)}
-                                className="px-4 py-2 text-sm font-bold bg-teal-600 text-white hover:bg-teal-700 rounded-lg shadow-sm transition-colors"
-                            >
-                                Save Notes
-                            </button>
-                        </div>
-                    </div>
-                </Modal>
+                    oxygenRemarks={form.oxygen_remarks}
+                    onChangeRemarks={(remarks) => setForm({ ...form, oxygen_remarks: remarks })}
+                    onCancel={() => {
+                        setForm({ ...form, has_oxygen: 'No', oxygen_remarks: '' });
+                        setShowOxygenModal(false);
+                    }}
+                    onSave={() => setShowOxygenModal(false)}
+                />
             )}
         </div>
     );

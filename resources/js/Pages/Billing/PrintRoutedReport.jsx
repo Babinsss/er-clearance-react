@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Head, Link, usePage } from '@inertiajs/react';
 
 export default function PrintRoutedReport({

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import axios from 'axios';
 import Modal from '@/Components/Modal';
 import ConfirmDialog from '@/Components/ConfirmDialog';
@@ -10,7 +10,7 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
     
     // Global & Top Filters
     const [filterYear, setFilterYear] = useState('All');
-    const [filterCategory, setFilterCategory] = useState('All');
+    const filterCategory = 'All';
     const [filterGrantorCategory, setFilterGrantorCategory] = useState('All');
     const [searchGrantor, setSearchGrantor] = useState('');
 
@@ -41,7 +41,7 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
     const [selectedMonth, setSelectedMonth] = useState('All');
     const [searchPatient, setSearchPatient] = useState('');
     const [ledgerPage, setLedgerPage] = useState(1);
-    const [ledgerPerPage, setLedgerPerPage] = useState(50);
+    const ledgerPerPage = 50;
     const [ledgerLoading, setLedgerLoading] = useState(false);
     const [ledgerData, setLedgerData] = useState(null);
 
@@ -51,7 +51,7 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
     const [nbbMonth, setNbbMonth] = useState('All');
     const [nbbSearch, setNbbSearch] = useState('');
     const [nbbPage, setNbbPage] = useState(1);
-    const [nbbPerPage, setNbbPerPage] = useState(50);
+    const nbbPerPage = 50;
     const [nbbLoading, setNbbLoading] = useState(false);
     const [nbbData, setNbbData] = useState(null);
 
@@ -145,6 +145,7 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
 
     useEffect(() => {
         fetchReports();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [filterYear, filterCategory, filterGrantorCategory]);
 
     useEffect(() => {

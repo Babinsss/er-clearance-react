@@ -1,4 +1,3 @@
-import React from 'react';
 import Modal from '@/Components/Modal';
 
 const TONE_STYLES = {

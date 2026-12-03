@@ -8,9 +8,9 @@ use App\Models\ClearanceTransaction;
 use App\Models\Department;
 use App\Models\User;
 use App\Services\DepartmentOperatingHours;
+use App\Services\TurnaroundAnalyticsService;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
 class BillingController extends Controller
@@ -163,24 +163,30 @@ class BillingController extends Controller
      */
     public function index(Request $request)
     {
-        // 1. Recalculate status for any pending routing transactions
-        $pendingTx = ClearanceTransaction::where('overall_status', 'Routing in Progress')->get();
-        foreach ($pendingTx as $ptx) {
-            ClearanceController::recalculateStatus($ptx->enccode);
-        }
-
-        // 2. Fetch all actively routed patients (or recently updated)
-        $routedTransactions = ClearanceTransaction::where('overall_status', 'Routing in Progress')
+        // 1. Fetch pending routing transactions and recalculate status without duplicate queries
+        $pendingTx = ClearanceTransaction::where('overall_status', 'Routing in Progress')
             ->orderBy('created_at', 'desc')
             ->get();
+        $pendingEnccodes = $pendingTx->pluck('enccode')->toArray();
 
-        $routedEnccodes = $routedTransactions->pluck('enccode')->toArray();
-
-        $routedLogs = ClearanceLog::whereIn('enccode', $routedEnccodes)
+        $routedLogs = ClearanceLog::whereIn('enccode', $pendingEnccodes)
             ->with('user:id,name')
             ->orderBy('created_at', 'asc')
             ->get()
             ->groupBy('enccode');
+
+        foreach ($pendingTx as $ptx) {
+            ClearanceController::recalculateStatus(
+                $ptx->enccode,
+                $ptx,
+                $routedLogs->get($ptx->enccode, collect())
+            );
+        }
+
+        $routedTransactions = $pendingTx
+            ->where('overall_status', 'Routing in Progress')
+            ->values();
+        $routedEnccodes = $routedTransactions->pluck('enccode')->toArray();
 
         $routedRemarks = ClearancePendingRemark::whereIn('enccode', $routedEnccodes)
             ->with('user:id,name')
@@ -314,80 +320,12 @@ class BillingController extends Controller
         });
 
         // 3. Compute cost center turnaround stats over last 30 days
-        $thirtyDaysAgo = now()->subDays(30);
-        $recentLogs = ClearanceLog::where('created_at', '>=', $thirtyDaysAgo)
-            ->with(['transaction', 'user:id,name'])
-            ->orderBy('created_at', 'desc')
-            ->get();
-
-        $rawStats = [];
-        foreach (self::$costCenters as $cc) {
-            $rawStats[$cc] = [
-                'name' => $cc,
-                'total_cleared' => 0,
-                'measured_cleared' => 0,
-                'off_hours_cleared_count' => 0,
-                'total_seconds' => 0,
-                'min_seconds' => null,
-                'max_seconds' => 0,
-                'today_cleared' => 0,
-                'today_measured_cleared' => 0,
-                'today_seconds' => 0,
-                'recent_logs' => [],
-            ];
-        }
-
-        $todayStart = now('Asia/Manila')->startOfDay();
-
-        foreach ($recentLogs as $log) {
-            if (!$log->transaction) continue;
-
-            $canonical = self::resolveCanonicalCostCenter($log->department);
-            if (!$canonical || !isset($rawStats[$canonical])) continue;
-
-            $metrics = $operatingHours->calculateMetrics($canonical, $log->transaction->created_at, $log->created_at);
-            $sec = $metrics['effective_seconds'];
-            $wallSec = $metrics['wall_seconds'];
-            $isOffHoursZero = $metrics['off_hours_cleared'] && $sec === 0;
-
-            $rawStats[$canonical]['total_cleared']++;
-            if ($isOffHoursZero) {
-                $rawStats[$canonical]['off_hours_cleared_count']++;
-            } else {
-                $rawStats[$canonical]['measured_cleared']++;
-                $rawStats[$canonical]['total_seconds'] += $sec;
-
-                if ($rawStats[$canonical]['min_seconds'] === null || $sec < $rawStats[$canonical]['min_seconds']) {
-                    $rawStats[$canonical]['min_seconds'] = $sec;
-                }
-                if ($sec > $rawStats[$canonical]['max_seconds']) {
-                    $rawStats[$canonical]['max_seconds'] = $sec;
-                }
-            }
-
-            if ($log->created_at >= $todayStart) {
-                $rawStats[$canonical]['today_cleared']++;
-                if (!$isOffHoursZero) {
-                    $rawStats[$canonical]['today_measured_cleared']++;
-                    $rawStats[$canonical]['today_seconds'] += $sec;
-                }
-            }
-
-            if (count($rawStats[$canonical]['recent_logs']) < 8) {
-                $rawStats[$canonical]['recent_logs'][] = [
-                    'patient_name' => $log->transaction->patient_name,
-                    'hospital_number' => $log->transaction->hospital_number,
-                    'enccode' => $log->transaction->enccode,
-                    'room_ward' => $log->transaction->room_ward,
-                    'cleared_at' => $log->created_at->toIso8601String(),
-                    'cleared_by' => $log->user->name ?? 'Staff',
-                    'duration_formatted' => self::formatDuration($sec),
-                    'duration_minutes' => (int) round($sec / 60),
-                    'wall_duration_formatted' => self::formatDuration($wallSec),
-                    'off_hours_cleared' => $metrics['off_hours_cleared'],
-                ];
-            }
-        }
+        $rawStats = app(TurnaroundAnalyticsService::class)->aggregateCostCenters(
+            30,
+            self::$costCenters,
+            $operatingHours,
+            true
+        );
 
         $costCenterStats = [];
         $totalMinutesAll = 0;
@@ -673,7 +611,7 @@ class BillingController extends Controller
     /**
      * Check if the user has Billing & Claims portal access (staff, head, or ICT / Admin).
      */
-    private function isBillingAccess(?User $user): bool
+    public static function isBillingAccess(?User $user): bool
     {
         $dept = strtolower(trim($user->department ?? ''));
         return in_array($dept, [
@@ -693,7 +631,7 @@ class BillingController extends Controller
      */
     private function canAccessMayGoHome(?User $user): bool
     {
-        return $this->isBillingAccess($user) || self::isQualityManagement($user);
+        return self::isBillingAccess($user) || self::isQualityManagement($user);
     }
 
     /**
@@ -1131,55 +1069,13 @@ class BillingController extends Controller
         $days = (int) $request->query('days', 30);
         if ($days <= 0 || $days > 365) $days = 30;
 
-        $startDate = now()->subDays($days);
-        $logs = ClearanceLog::where('created_at', '>=', $startDate)
-            ->with(['transaction', 'user:id,name'])
-            ->get();
-
         $operatingHours = new DepartmentOperatingHours();
         $now = now();
-
-        $stats = [];
-        foreach (self::$costCenters as $cc) {
-            $stats[$cc] = [
-                'name' => $cc,
-                'count' => 0,
-                'measured_count' => 0,
-                'off_hours_cleared_count' => 0,
-                'total_seconds' => 0,
-                'min_seconds' => null,
-                'max_seconds' => 0,
-            ];
-        }
-
-        foreach ($logs as $log) {
-            if (!$log->transaction) continue;
-            $canonical = self::resolveCanonicalCostCenter($log->department);
-            if (!$canonical || !isset($stats[$canonical])) continue;
-
-            $metrics = $operatingHours->calculateMetrics($canonical, $log->transaction->created_at, $log->created_at);
-            $sec = $metrics['effective_seconds'];
-            $isOffHoursZero = $metrics['off_hours_cleared'] && $sec === 0;
-
-            $stats[$canonical]['count']++;
-            if ($isOffHoursZero) {
-                $stats[$canonical]['off_hours_cleared_count']++;
-            } else {
-                $stats[$canonical]['measured_count']++;
-                $stats[$canonical]['total_seconds'] += $sec;
-
-                if ($stats[$canonical]['min_seconds'] === null || $sec < $stats[$canonical]['min_seconds']) {
-                    $stats[$canonical]['min_seconds'] = $sec;
-                }
-                if ($sec > $stats[$canonical]['max_seconds']) {
-                    $stats[$canonical]['max_seconds'] = $sec;
-                }
-            }
-        }
+        $stats = app(TurnaroundAnalyticsService::class)->aggregateCostCenters($days, self::$costCenters, $operatingHours);
 
         $response = [];
         foreach ($stats as $name => $d) {
-            $avgSec = $d['measured_count'] > 0 ? (int) round($d['total_seconds'] / $d['measured_count']) : 0;
+            $avgSec = $d['measured_cleared'] > 0 ? (int) round($d['total_seconds'] / $d['measured_cleared']) : 0;
             $avgMin = (int) round($avgSec / 60);
             $schedule = $operatingHours->getStatusAt($name, $now);
 
@@ -1188,8 +1084,8 @@ class BillingController extends Controller
                 'is_24_7' => $schedule['is_24_7'],
                 'is_open_now' => $schedule['is_open_now'],
                 'hours_label' => $schedule['hours_label'],
-                'total_cleared' => $d['count'],
-                'measured_cleared' => $d['measured_count'],
+                'total_cleared' => $d['total_cleared'],
+                'measured_cleared' => $d['measured_cleared'],
                 'off_hours_cleared_count' => $d['off_hours_cleared_count'],
                 'avg_minutes' => $avgMin,
                 'avg_formatted' => self::formatDuration($avgSec),

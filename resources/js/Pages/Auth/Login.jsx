@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 import { Head, Link, useForm } from '@inertiajs/react';
 import Checkbox from '@/Components/Checkbox';
 import InputError from '@/Components/InputError';
@@ -14,6 +14,7 @@ export default function Login({ status, canResetPassword }) {
         return () => {
             reset('password');
         };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     const submit = (e) => {

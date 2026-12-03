@@ -19,7 +19,7 @@ class RegisteredUserController extends Controller
     /**
      * Display the registration view.
      */
-    public function create(): \Inertia\Response
+    public function create(): Response
     {
         // Fetch all dynamic departments from the database
         $departments = \App\Models\Department::orderBy('category')->orderBy('name')->get();

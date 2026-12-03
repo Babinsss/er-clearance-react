@@ -1,6 +1,12 @@
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 import { Head, usePage } from '@inertiajs/react';
-import { isErWard, parseArrivalDate } from '@/utils/clearanceRouting';
+import {
+    departmentsMatch,
+    isAdmittedWard,
+    isErWard,
+    isOutpatientWard,
+    parseArrivalDate,
+} from '@/utils/clearanceRouting';
 
 export default function PrintF07({ transaction = {}, logs = [] }) {
     const { auth } = usePage().props;
@@ -14,46 +20,11 @@ export default function PrintF07({ transaction = {}, logs = [] }) {
     }, []);
 
     const getSignatory = (deptName) => {
-        const target = deptName.trim().toUpperCase();
-        
-        const log = logs.find(l => {
-            const d = (l.department || '').trim().toUpperCase();
-            if (target === 'CREDIT AND COLLECTION') {
-                return d.includes('CREDIT') || d.includes('COLLECT');
-            }
-            if (target === 'OR') {
-                return d === 'OR' || d === 'OPERATING ROOM' || d === 'OR/LR/DR';
-            }
-            if (target === 'LR/DR') {
-                return d === 'LR/DR' || d === 'LR / DR' || d === 'LR' || d === 'DR' || d === 'DELIVERY ROOM' || d === 'OR/LR/DR';
-            }
-            if (target === 'HDU') {
-                return d === 'HDU' || d === 'CKD' || d === 'DIALYSIS' || d === 'DIALYSIS UNIT' || d === 'HEMODIALYSIS';
-            }
-            if (target === 'CARDIO PULMO') {
-                return d.includes('CARDIO') || d.includes('ECG');
-            }
-            if (target === 'CSR') {
-                return d.includes('CSR') || d.includes('SUPPLIES');
-            }
-            if (target === 'LABORATORY') {
-                return d.includes('LAB');
-            }
-            if (target === 'RADIOLOGY') {
-                return d.includes('RADIO') || d.includes('XRAY');
-            }
-            if (target === 'PHARMACY') {
-                return d.includes('PHARM');
-            }
-            if (target === 'NICU') {
-                return d === 'NICU' || d === 'NICU WARD' || d.includes('NEONATAL');
-            }
-            return d === target;
-        });
-        
-        return log ? { 
-            name: log.name, 
-            time: new Date(log.created_at).toLocaleTimeString('en-US', { timeZone: 'Asia/Manila', hour: '2-digit', minute: '2-digit' }) 
+        const log = logs.find(l => departmentsMatch(deptName, l.department || ''));
+
+        return log ? {
+            name: log.name,
+            time: new Date(log.created_at).toLocaleTimeString('en-US', { timeZone: 'Asia/Manila', hour: '2-digit', minute: '2-digit' })
         } : null;
     };
 
@@ -65,50 +36,28 @@ export default function PrintF07({ transaction = {}, logs = [] }) {
         const base = ['CSR', 'Radiology', 'Laboratory', 'Pharmacy', 'Cardio Pulmo'];
         const wardStr = (transaction?.room_ward || '').toLowerCase();
         const depts = [...base];
-        
-        const isEr = wardStr === 'emergency room' || wardStr === 'er' || wardStr.includes('emergency');
-        const isOutpatient = wardStr.includes('outpatient') || wardStr.includes('opd') || wardStr.includes('hemodialysis') || wardStr.includes('dialysis') || wardStr.includes('hdu');
-        const isAdmitted = !isEr && !isOutpatient;
 
-        const hasCreditLog = logs.some(l => {
-            const d = (l.department || '').toUpperCase().trim();
-            return d.includes('CREDIT') || d.includes('COLLECT');
-        });
+        const isOutpatient = isOutpatientWard(transaction?.room_ward);
+        const isAdmitted = isAdmittedWard(transaction?.room_ward);
+        const hasLogFor = (target) => logs.some(l => departmentsMatch(target, l.department || ''));
 
-        if (isAdmitted || hasCreditLog) {
+        if (isAdmitted || hasLogFor('Credit and Collection')) {
             depts.push('Credit and Collection');
         }
 
         const isSurgOrOrtho = wardStr.includes('ortho') || wardStr.includes('surg');
         const isOB = wardStr.includes('ob');
-        
-        const hasOrLog = logs.some(l => {
-            const d = (l.department || '').toUpperCase().trim();
-            return d === 'OR' || d === 'OPERATING ROOM' || d === 'OR/LR/DR';
-        });
-        const hasLrDrLog = logs.some(l => {
-            const d = (l.department || '').toUpperCase().trim();
-            return ['LR/DR', 'LR / DR', 'LR', 'DR', 'DELIVERY ROOM', 'OR/LR/DR'].includes(d);
-        });
-        const hasHduLog = logs.some(l => {
-            const d = (l.department || '').toUpperCase().trim();
-            return d === 'HDU' || d === 'CKD' || d.includes('DIALYSIS');
-        });
-        const hasNicuLog = logs.some(l => {
-            const d = (l.department || '').toUpperCase().trim();
-            return d === 'NICU' || d === 'NICU WARD' || d.includes('NEONATAL');
-        });
 
-        if (isSurgOrOrtho || (isAdmitted && Boolean(transaction?.requires_or)) || hasOrLog) {
+        if (isSurgOrOrtho || (isAdmitted && Boolean(transaction?.requires_or)) || hasLogFor('OR')) {
             depts.push('OR');
         }
-        if (isOB || hasLrDrLog) {
+        if (isOB || hasLogFor('LR/DR')) {
             depts.push('LR/DR');
         }
-        if ((isAdmitted && Boolean(transaction?.requires_nicu)) || hasNicuLog) {
+        if ((isAdmitted && Boolean(transaction?.requires_nicu)) || hasLogFor('NICU')) {
             depts.push('NICU');
         }
-        if (isOutpatient || hasHduLog) {
+        if (isOutpatient || hasLogFor('HDU')) {
             depts.push('HDU');
         }
 
@@ -120,8 +69,7 @@ export default function PrintF07({ transaction = {}, logs = [] }) {
     const rowClass = printDepartments.length >= 8 ? 'h-7 py-0.5' : printDepartments.length >= 7 ? 'h-8 py-0.5' : printDepartments.length > 5 ? 'h-9 py-1' : 'h-11 py-2.5';
 
     // STAMP LOGIC (Emergency Room only)
-    const txWard = (transaction?.room_ward || '').toLowerCase().trim();
-    const isErTransaction = txWard === 'emergency room' || txWard === 'er' || txWard.includes('emergency');
+    const isErTransaction = isErWard(transaction?.room_ward);
     const isOecb = Boolean(transaction?.is_oecb);
     const stampColor = isOecb ? '#e11d48' : '#64748b'; // Rose red for OECB, Slate gray for Non-OECB
     const stampText = isOecb ? 'OECB PATIENT' : 'NON-OECB';

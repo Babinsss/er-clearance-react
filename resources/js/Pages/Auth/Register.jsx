@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 import { Head, Link, useForm } from '@inertiajs/react';
 import InputError from '@/Components/InputError';
 
@@ -15,6 +15,7 @@ export default function Register({ departments = [] }) {
         return () => {
             reset('password', 'password_confirmation');
         };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     const submit = (e) => {

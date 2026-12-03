@@ -5,12 +5,18 @@ namespace App\Http\Controllers;
 use App\Models\User;
 use App\Models\Department;
 use App\Models\ClearanceLog;
-use App\Services\DepartmentOperatingHours;
+use App\Models\ClearanceTransaction;
+use App\Services\ClearanceTransactionManagementService;
+use App\Services\TurnaroundAnalyticsService;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 
 class AdminController extends Controller
 {
+    public function __construct(
+        private ClearanceTransactionManagementService $transactionService,
+        private TurnaroundAnalyticsService $analyticsService
+    ) {}
     public function index(Request $request)
     {
         if ($request->user()->department !== 'ICT / Admin') {
@@ -33,30 +39,11 @@ class AdminController extends Controller
         });
         $departments = Department::orderBy('category')->orderBy('name')->get();
 
-        $txQuery = \App\Models\ClearanceTransaction::orderBy('created_at', 'desc');
-
-        if ($request->filled('search')) {
-            $search = trim($request->search);
-            $txQuery->where(function ($q) use ($search) {
-                $q->where('patient_name', 'like', "%{$search}%")
-                  ->orWhere('hospital_number', 'like', "%{$search}%")
-                  ->orWhere('enccode', 'like', "%{$search}%")
-                  ->orWhere('room_ward', 'like', "%{$search}%");
-            });
-            $transactions = $txQuery->take(150)->get();
-        } else {
-            $transactions = $txQuery->take(200)->get();
-        }
-
-        $enccodes = $transactions->pluck('enccode')->toArray();
-        $allLogs = ClearanceLog::whereIn('enccode', $enccodes)->get()->groupBy('enccode');
-
-        $transactions->transform(function ($tx) use ($allLogs) {
-            $tx->cleared_departments = isset($allLogs[$tx->enccode])
-                ? $allLogs[$tx->enccode]->pluck('department')->toArray()
-                : [];
-            return $tx;
-        });
+        $transactions = $this->transactionService->listTransactions(
+            $request->input('search'),
+            200,
+            'created_at'
+        );
 
         return Inertia::render('Admin/Index', [
             'staff' => $staff,
@@ -70,43 +57,7 @@ class AdminController extends Controller
     {
         if ($request->user()->department !== 'ICT / Admin') abort(403);
 
-        // Fetch logs from the last 30 days
-        $logs = ClearanceLog::where('created_at', '>=', now()->subDays(30))
-            ->with('transaction') 
-            ->get();
-
-        $operatingHours = new DepartmentOperatingHours();
-        $departmentStats = [];
-
-        foreach ($logs as $log) {
-            if (!$log->transaction) continue;
-
-            $wardTime = $log->transaction->created_at;
-            $clearTime = $log->created_at;
-            $dept = $log->department;
-
-            $metrics = $operatingHours->calculateMetrics($dept, $wardTime, $clearTime);
-            if ($metrics['off_hours_cleared'] && $metrics['effective_seconds'] === 0) {
-                continue;
-            }
-
-            // Calculate effective turnaround time in minutes
-            $minutes = (int) round($metrics['effective_seconds'] / 60);
-
-            if (!isset($departmentStats[$dept])) {
-                $departmentStats[$dept] = ['total_minutes' => 0, 'count' => 0];
-            }
-
-            $departmentStats[$dept]['total_minutes'] += $minutes;
-            $departmentStats[$dept]['count']++;
-        }
-
-        $averages = [];
-        foreach ($departmentStats as $dept => $data) {
-            $averages[$dept] = round($data['total_minutes'] / $data['count']);
-        }
-
-        return response()->json($averages);
+        return response()->json($this->analyticsService->computeAdminAverages(30));
     }
 
     // --- STAFF MANAGEMENT ---
@@ -199,56 +150,9 @@ class AdminController extends Controller
     {
         if ($request->user()->department !== 'ICT / Admin') abort(403);
 
-        $validated = $request->validate([
-            'hospital_number' => 'required|string|max:255',
-            'patient_name' => 'required|string|max:255',
-            'room_ward' => 'required|string|max:255',
-            'arrival_datetime' => 'nullable|string',
-            'disposition' => 'nullable|string|max:255',
-            'overall_status' => 'required|string|in:Routing in Progress,Cleared,Cancelled,Archived',
-            'is_oecb' => 'nullable|boolean',
-            'has_oxygen' => 'nullable|boolean',
-            'oxygen_remarks' => 'nullable|string',
-            'requires_or' => 'nullable|boolean',
-            'requires_nicu' => 'nullable|boolean',
-        ]);
-
-        $tx = \App\Models\ClearanceTransaction::findOrFail($id);
-
-        $arrival = !empty($validated['arrival_datetime'])
-            ? date('Y-m-d H:i:s', strtotime($validated['arrival_datetime']))
-            : null;
-
-        $newStatus = $validated['overall_status'];
-
-        $wardDept = strtolower(trim($validated['room_ward']));
-        $isErWard = $wardDept === 'emergency room' || $wardDept === 'er' || str_contains($wardDept, 'emergency');
-        $isOutpatientWard = str_contains($wardDept, 'outpatient') || 
-                            str_contains($wardDept, 'opd') || 
-                            str_contains($wardDept, 'hemodialysis') || 
-                            str_contains($wardDept, 'dialysis') || 
-                            str_contains($wardDept, 'hdu');
-        $allowsAdditionalClearance = !$isErWard && !$isOutpatientWard;
-
-        $tx->update([
-            'hospital_number' => $validated['hospital_number'],
-            'patient_name' => $validated['patient_name'],
-            'room_ward' => $validated['room_ward'],
-            'arrival_datetime' => $arrival,
-            'disposition' => $validated['disposition'],
-            'overall_status' => $newStatus,
-            'is_oecb' => (bool) ($validated['is_oecb'] ?? false),
-            'has_oxygen' => (bool) ($validated['has_oxygen'] ?? false),
-            'oxygen_remarks' => ($validated['has_oxygen'] ?? false) ? $validated['oxygen_remarks'] : null,
-            'requires_or' => $allowsAdditionalClearance && (bool) ($validated['requires_or'] ?? false),
-            'requires_nicu' => $allowsAdditionalClearance && (bool) ($validated['requires_nicu'] ?? false),
-        ]);
-
-        if ($newStatus === 'Cancelled') {
-            ClearanceLog::where('enccode', $tx->enccode)->delete();
-        } elseif ($newStatus !== 'Archived') {
-            \App\Http\Controllers\ClearanceController::recalculateStatus($tx->enccode);
-        }
+        $validated = $this->transactionService->validateUpdatePayload($request);
+        $tx = ClearanceTransaction::findOrFail($id);
+        $this->transactionService->updateTransaction($tx, $validated);
 
         return back();
     }
@@ -257,7 +161,7 @@ class AdminController extends Controller
     {
         if ($request->user()->department !== 'ICT / Admin') abort(403);
 
-        $tx = \App\Models\ClearanceTransaction::findOrFail($id);
+        $tx = ClearanceTransaction::findOrFail($id);
 
         if ($tx->overall_status === 'Cancelled' || $tx->overall_status === 'Archived') {
             return back();
@@ -281,7 +185,7 @@ class AdminController extends Controller
             }
         }
 
-        \App\Http\Controllers\ClearanceController::recalculateStatus($tx->enccode);
+        ClearanceController::recalculateStatus($tx->enccode);
 
         return back();
     }
@@ -290,9 +194,8 @@ class AdminController extends Controller
     {
         if ($request->user()->department !== 'ICT / Admin') abort(403);
 
-        $tx = \App\Models\ClearanceTransaction::findOrFail($id);
-        $tx->update(['overall_status' => 'Cancelled']);
-        ClearanceLog::where('enccode', $tx->enccode)->delete();
+        $tx = ClearanceTransaction::findOrFail($id);
+        $this->transactionService->cancelTransaction($tx);
 
         return back();
     }
@@ -301,9 +204,8 @@ class AdminController extends Controller
     {
         if ($request->user()->department !== 'ICT / Admin') abort(403);
 
-        $tx = \App\Models\ClearanceTransaction::findOrFail($id);
-        $tx->update(['overall_status' => 'Routing in Progress']);
-        \App\Http\Controllers\ClearanceController::recalculateStatus($tx->enccode);
+        $tx = ClearanceTransaction::findOrFail($id);
+        $this->transactionService->reactivateTransaction($tx);
 
         return back();
     }
@@ -312,9 +214,8 @@ class AdminController extends Controller
     {
         if ($request->user()->department !== 'ICT / Admin') abort(403);
 
-        $tx = \App\Models\ClearanceTransaction::findOrFail($id);
-        ClearanceLog::where('enccode', $tx->enccode)->delete();
-        $tx->delete();
+        $tx = ClearanceTransaction::findOrFail($id);
+        $this->transactionService->deleteTransaction($tx);
 
         return back();
     }

@@ -17,7 +17,7 @@ class UpdateUserLastSeen
             $user = $request->user();
 
             // Throttle database writes: update at most once every 30 seconds per user
-            if (!$user->last_seen_at || now()->diffInSeconds($user->last_seen_at) > 30 || !$user->is_online) {
+            if (!$user->last_seen_at || $user->last_seen_at->lt(now()->subSeconds(30)) || !$user->is_online) {
                 $user->updateQuietly([
                     'last_seen_at' => now(),
                     'is_online' => true,

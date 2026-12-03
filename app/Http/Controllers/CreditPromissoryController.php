@@ -9,11 +9,35 @@ use Illuminate\Support\Facades\DB;
 
 class CreditPromissoryController extends Controller
 {
+    private function authorizeCreditAccess(Request $request, bool $allowReadOnly = false): void
+    {
+        $user = $request->user();
+        $dept = trim((string) ($user->department ?? ''));
+        $deptLower = strtolower($dept);
+
+        $canManage = $dept !== '' && (
+            BillingController::departmentsMatch('Credit and Collection', $dept)
+            || $deptLower === 'ict / admin'
+            || str_contains($deptLower, 'supervisor')
+        );
+
+        if ($canManage) {
+            return;
+        }
+
+        if ($allowReadOnly && (BillingController::isBillingAccess($user) || BillingController::isQualityManagement($user))) {
+            return;
+        }
+
+        abort(403, 'Unauthorized access to Credit and Collection records.');
+    }
+
     /**
      * Display a listing of promissory notes with search and filters.
      */
     public function index(Request $request)
     {
+        $this->authorizeCreditAccess($request, true);
         $search = trim($request->input('search', ''));
         $category = $request->input('category', 'All');
         $hasBalance = $request->boolean('has_balance', false);
@@ -76,7 +100,7 @@ class CreditPromissoryController extends Controller
 
         $notes = $query->orderBy('entry_date', 'desc')
             ->orderBy('id', 'desc')
-            ->paginate($request->input('per_page', 25));
+            ->paginate(max(1, (int) $request->input('per_page', 25)));
 
         return response()->json([
             'notes' => $notes,
@@ -90,6 +114,7 @@ class CreditPromissoryController extends Controller
      */
     public function checkPatient(Request $request)
     {
+        $this->authorizeCreditAccess($request, true);
         $name = trim($request->input('name', ''));
         if (empty($name)) {
             return response()->json([
@@ -136,11 +161,115 @@ class CreditPromissoryController extends Controller
         ]);
     }
 
+    private function prepareNoteFinancials(Request $request, array $validated, ?CreditPromissoryNote $existing = null): array
+    {
+        if ($request->has('fa_grantors') && is_array($request->input('fa_grantors'))) {
+            $grantors = array_values(array_filter($request->input('fa_grantors'), function ($g) {
+                return !empty(trim($g['grantor'] ?? '')) || (isset($g['amount']) && (float) $g['amount'] > 0);
+            }));
+
+            $validated['fa_grantors'] = $grantors;
+            if (!empty($grantors)) {
+                $totalFromGrantors = array_reduce($grantors, function ($carry, $g) {
+                    return $carry + (float) ($g['amount'] ?? 0);
+                }, 0.0);
+
+                if ($totalFromGrantors > 0 || empty($validated['fa_amount'])) {
+                    $validated['fa_amount'] = $totalFromGrantors;
+                }
+
+                $summaryParts = [];
+                foreach ($grantors as $g) {
+                    $name = trim($g['grantor'] ?? '');
+                    $amt = (float) ($g['amount'] ?? 0);
+                    if ($name !== '' && $amt > 0) {
+                        $summaryParts[] = "{$name} (₱" . number_format($amt, 2) . ")";
+                    } elseif ($name !== '') {
+                        $summaryParts[] = $name;
+                    } elseif ($amt > 0) {
+                        $summaryParts[] = "₱" . number_format($amt, 2);
+                    }
+                }
+                if (!empty($summaryParts)) {
+                    $validated['fa_grantor'] = implode(' / ', $summaryParts);
+                }
+            } else {
+                $validated['fa_amount'] = $validated['fa_amount'] ?? 0;
+                $validated['fa_grantor'] = $validated['fa_grantor'] ?? null;
+            }
+        }
+
+        $pnAmount = (float) ($validated['pn_amount'] ?? ($existing?->pn_amount ?? 0));
+        $billBal = (float) ($validated['hospital_bill_balance'] ?? ($existing?->hospital_bill_balance ?? 0));
+        $faAmount = (float) ($validated['fa_amount'] ?? ($existing?->fa_amount ?? 0));
+        $cashPaid = (float) ($validated['cash_paid'] ?? ($existing?->cash_paid ?? 0));
+        $discount = (float) ($validated['discount'] ?? ($existing?->discount ?? 0));
+
+        $validated['hospital_bill_balance'] = $billBal;
+        $validated['pn_amount'] = $pnAmount;
+        $validated['fa_amount'] = $faAmount;
+        $validated['cash_paid'] = $cashPaid;
+        $validated['discount'] = $discount;
+
+        if ($existing === null) {
+            $validated['dialysis_fee'] = (float) ($validated['dialysis_fee'] ?? 0);
+            $validated['is_absconded'] = !empty($validated['is_absconded']);
+            $validated['is_pn'] = !empty($validated['is_pn']) || $pnAmount > 0;
+            $validated['is_nbb'] = !empty($validated['is_nbb']);
+            $validated['is_vawc_er'] = !empty($validated['is_vawc_er']);
+            $validated['is_non_nbb'] = !empty($validated['is_non_nbb']);
+
+            foreach (['entry_date', 'fa_date', 'or_date'] as $dateField) {
+                if (empty($validated[$dateField])) {
+                    $validated[$dateField] = null;
+                }
+            }
+        } else {
+            if (array_key_exists('dialysis_fee', $validated)) {
+                $validated['dialysis_fee'] = (float) ($validated['dialysis_fee'] ?? 0);
+            }
+            foreach (['is_absconded', 'is_nbb', 'is_vawc_er', 'is_non_nbb'] as $boolField) {
+                if (array_key_exists($boolField, $validated)) {
+                    $validated[$boolField] = !empty($validated[$boolField]);
+                }
+            }
+            if (array_key_exists('is_pn', $validated)) {
+                $validated['is_pn'] = !empty($validated['is_pn']) || $pnAmount > 0;
+            }
+            foreach (['entry_date', 'fa_date', 'or_date'] as $dateField) {
+                if (array_key_exists($dateField, $validated) && empty($validated[$dateField])) {
+                    $validated[$dateField] = null;
+                }
+            }
+        }
+
+        if (!isset($validated['remaining_balance']) || $validated['remaining_balance'] === null || $validated['remaining_balance'] === '') {
+            if ($billBal > 0) {
+                $rem = max(0, round($billBal - $faAmount - $pnAmount - $cashPaid - $discount, 2));
+            } elseif ($pnAmount > 0) {
+                $rem = max(0, round($pnAmount - $faAmount - $cashPaid - $discount, 2));
+            } else {
+                $rem = 0.0;
+            }
+            $validated['remaining_balance'] = $rem;
+        } else {
+            $validated['remaining_balance'] = (float) $validated['remaining_balance'];
+        }
+
+        $remBal = (float) $validated['remaining_balance'];
+        if ($existing === null || !isset($validated['status'])) {
+            $validated['status'] = $remBal <= 0 ? 'Settled' : 'Active';
+        }
+
+        return $validated;
+    }
+
     /**
      * Store a newly created promissory note / daily transaction.
      */
     public function store(Request $request)
     {
+        $this->authorizeCreditAccess($request);
         $validated = $request->validate([
             'patient_name' => 'required|string|max:255',
             'sheet_category' => 'required|string|max:50',
@@ -171,79 +300,7 @@ class CreditPromissoryController extends Controller
             'remarks' => 'nullable|string',
         ]);
 
-        // Process multiple grantors if provided
-        if ($request->has('fa_grantors') && is_array($request->input('fa_grantors'))) {
-            $grantors = array_values(array_filter($request->input('fa_grantors'), function($g) {
-                return !empty(trim($g['grantor'] ?? '')) || (isset($g['amount']) && (float)$g['amount'] > 0);
-            }));
-
-            if (!empty($grantors)) {
-                $validated['fa_grantors'] = $grantors;
-                $totalFromGrantors = array_reduce($grantors, function($carry, $g) {
-                    return $carry + (float) ($g['amount'] ?? 0);
-                }, 0.0);
-
-                if ($totalFromGrantors > 0 || empty($validated['fa_amount'])) {
-                    $validated['fa_amount'] = $totalFromGrantors;
-                }
-
-                $summaryParts = [];
-                foreach ($grantors as $g) {
-                    $name = trim($g['grantor'] ?? '');
-                    $amt = (float) ($g['amount'] ?? 0);
-                    if ($name !== '' && $amt > 0) {
-                        $summaryParts[] = "{$name} (₱" . number_format($amt, 2) . ")";
-                    } elseif ($name !== '') {
-                        $summaryParts[] = $name;
-                    } elseif ($amt > 0) {
-                        $summaryParts[] = "₱" . number_format($amt, 2);
-                    }
-                }
-                if (!empty($summaryParts)) {
-                    $validated['fa_grantor'] = implode(' / ', $summaryParts);
-                }
-            }
-        }
-
-        $pnAmount = (float) ($validated['pn_amount'] ?? 0);
-        $billBal = (float) ($validated['hospital_bill_balance'] ?? 0);
-        $faAmount = (float) ($validated['fa_amount'] ?? 0);
-        $cashPaid = (float) ($validated['cash_paid'] ?? 0);
-        $discount = (float) ($validated['discount'] ?? 0);
-
-        // Explicitly sanitize numeric and boolean columns so they are never null
-        $validated['hospital_bill_balance'] = $billBal;
-        $validated['pn_amount'] = $pnAmount;
-        $validated['fa_amount'] = $faAmount;
-        $validated['cash_paid'] = $cashPaid;
-        $validated['discount'] = $discount;
-        $validated['dialysis_fee'] = (float) ($validated['dialysis_fee'] ?? 0);
-        $validated['is_absconded'] = !empty($validated['is_absconded']);
-        $validated['is_pn'] = !empty($validated['is_pn']) || $pnAmount > 0;
-        $validated['is_nbb'] = !empty($validated['is_nbb']);
-        $validated['is_vawc_er'] = !empty($validated['is_vawc_er']);
-        $validated['is_non_nbb'] = !empty($validated['is_non_nbb']);
-
-        if (empty($validated['entry_date'])) $validated['entry_date'] = null;
-        if (empty($validated['fa_date'])) $validated['fa_date'] = null;
-        if (empty($validated['or_date'])) $validated['or_date'] = null;
-
-        // Calculate remaining balance if not provided
-        if (!isset($validated['remaining_balance']) || $validated['remaining_balance'] === null || $validated['remaining_balance'] === '') {
-            if ($billBal > 0) {
-                $rem = max(0, round($billBal - $faAmount - $pnAmount - $cashPaid - $discount, 2));
-            } elseif ($pnAmount > 0) {
-                $rem = max(0, round($pnAmount - $faAmount - $cashPaid - $discount, 2));
-            } else {
-                $rem = 0.0;
-            }
-            $validated['remaining_balance'] = $rem;
-        } else {
-            $validated['remaining_balance'] = (float) $validated['remaining_balance'];
-        }
-
-        $remBal = (float) $validated['remaining_balance'];
-        $validated['status'] = $remBal <= 0 ? 'Settled' : 'Active';
+        $validated = $this->prepareNoteFinancials($request, $validated);
         $validated['created_by'] = $request->user() ? $request->user()->name : 'System';
 
         $note = CreditPromissoryNote::create($validated);
@@ -259,6 +316,7 @@ class CreditPromissoryController extends Controller
      */
     public function update(Request $request, $id)
     {
+        $this->authorizeCreditAccess($request);
         $note = CreditPromissoryNote::findOrFail($id);
 
         $validated = $request->validate([
@@ -292,97 +350,7 @@ class CreditPromissoryController extends Controller
             'status' => 'nullable|string|max:30',
         ]);
 
-        // Process multiple grantors if provided
-        if ($request->has('fa_grantors') && is_array($request->input('fa_grantors'))) {
-            $grantors = array_values(array_filter($request->input('fa_grantors'), function($g) {
-                return !empty(trim($g['grantor'] ?? '')) || (isset($g['amount']) && (float)$g['amount'] > 0);
-            }));
-
-            $validated['fa_grantors'] = $grantors;
-            if (!empty($grantors)) {
-                $totalFromGrantors = array_reduce($grantors, function($carry, $g) {
-                    return $carry + (float) ($g['amount'] ?? 0);
-                }, 0.0);
-
-                if ($totalFromGrantors > 0 || empty($validated['fa_amount'])) {
-                    $validated['fa_amount'] = $totalFromGrantors;
-                }
-
-                $summaryParts = [];
-                foreach ($grantors as $g) {
-                    $name = trim($g['grantor'] ?? '');
-                    $amt = (float) ($g['amount'] ?? 0);
-                    if ($name !== '' && $amt > 0) {
-                        $summaryParts[] = "{$name} (₱" . number_format($amt, 2) . ")";
-                    } elseif ($name !== '') {
-                        $summaryParts[] = $name;
-                    } elseif ($amt > 0) {
-                        $summaryParts[] = "₱" . number_format($amt, 2);
-                    }
-                }
-                if (!empty($summaryParts)) {
-                    $validated['fa_grantor'] = implode(' / ', $summaryParts);
-                }
-            }
-        }
-
-        $pnAmount = (float) ($validated['pn_amount'] ?? $note->pn_amount);
-        $billBal = (float) ($validated['hospital_bill_balance'] ?? $note->hospital_bill_balance);
-        $faAmount = (float) ($validated['fa_amount'] ?? $note->fa_amount);
-        $cashPaid = (float) ($validated['cash_paid'] ?? $note->cash_paid);
-        $discount = (float) ($validated['discount'] ?? $note->discount);
-
-        $validated['hospital_bill_balance'] = $billBal;
-        $validated['pn_amount'] = $pnAmount;
-        $validated['fa_amount'] = $faAmount;
-        $validated['cash_paid'] = $cashPaid;
-        $validated['discount'] = $discount;
-        if (array_key_exists('dialysis_fee', $validated)) {
-            $validated['dialysis_fee'] = (float) ($validated['dialysis_fee'] ?? 0);
-        }
-        if (array_key_exists('is_absconded', $validated)) {
-            $validated['is_absconded'] = !empty($validated['is_absconded']);
-        }
-        if (array_key_exists('is_pn', $validated)) {
-            $validated['is_pn'] = !empty($validated['is_pn']) || $pnAmount > 0;
-        }
-        if (array_key_exists('is_nbb', $validated)) {
-            $validated['is_nbb'] = !empty($validated['is_nbb']);
-        }
-        if (array_key_exists('is_vawc_er', $validated)) {
-            $validated['is_vawc_er'] = !empty($validated['is_vawc_er']);
-        }
-        if (array_key_exists('is_non_nbb', $validated)) {
-            $validated['is_non_nbb'] = !empty($validated['is_non_nbb']);
-        }
-
-        if (array_key_exists('entry_date', $validated) && empty($validated['entry_date'])) {
-            $validated['entry_date'] = null;
-        }
-        if (array_key_exists('fa_date', $validated) && empty($validated['fa_date'])) {
-            $validated['fa_date'] = null;
-        }
-        if (array_key_exists('or_date', $validated) && empty($validated['or_date'])) {
-            $validated['or_date'] = null;
-        }
-
-        if (!isset($validated['remaining_balance']) || $validated['remaining_balance'] === null || $validated['remaining_balance'] === '') {
-            if ($billBal > 0) {
-                $rem = max(0, round($billBal - $faAmount - $pnAmount - $cashPaid - $discount, 2));
-            } elseif ($pnAmount > 0) {
-                $rem = max(0, round($pnAmount - $faAmount - $cashPaid - $discount, 2));
-            } else {
-                $rem = 0.0;
-            }
-            $validated['remaining_balance'] = $rem;
-        } else {
-            $validated['remaining_balance'] = (float) $validated['remaining_balance'];
-        }
-
-        $remBal = (float) $validated['remaining_balance'];
-        if (!isset($validated['status'])) {
-            $validated['status'] = $remBal <= 0 ? 'Settled' : 'Active';
-        }
+        $validated = $this->prepareNoteFinancials($request, $validated, $note);
 
         $note->update($validated);
 
@@ -397,6 +365,7 @@ class CreditPromissoryController extends Controller
      */
     public function destroy(Request $request, $id)
     {
+        $this->authorizeCreditAccess($request);
         $note = CreditPromissoryNote::findOrFail($id);
         $note->delete();
 
@@ -410,6 +379,7 @@ class CreditPromissoryController extends Controller
      */
     public function grantors(Request $request)
     {
+        $this->authorizeCreditAccess($request, true);
         $search = trim($request->input('search', ''));
         $category = $request->input('category', 'All');
 
@@ -451,6 +421,7 @@ class CreditPromissoryController extends Controller
      */
     public function storeGrantor(Request $request)
     {
+        $this->authorizeCreditAccess($request);
         $validated = $request->validate([
             'code' => 'nullable|string|max:50',
             'proponent' => 'required|string|max:255',
@@ -496,6 +467,7 @@ class CreditPromissoryController extends Controller
      */
     public function updateGrantor(Request $request, $id)
     {
+        $this->authorizeCreditAccess($request);
         $grantor = CreditGrantor::findOrFail($id);
 
         $validated = $request->validate([
@@ -540,6 +512,7 @@ class CreditPromissoryController extends Controller
      */
     public function destroyGrantor(Request $request, $id)
     {
+        $this->authorizeCreditAccess($request);
         $grantor = CreditGrantor::findOrFail($id);
         $proponent = $grantor->proponent;
         $grantor->delete();
@@ -554,6 +527,7 @@ class CreditPromissoryController extends Controller
      */
     public function grantorPatients(Request $request)
     {
+        $this->authorizeCreditAccess($request, true);
         $grantorId = $request->input('grantor_id');
         $code = trim($request->input('code', ''));
         $proponent = trim($request->input('proponent', ''));
@@ -713,7 +687,7 @@ class CreditPromissoryController extends Controller
         } else {
             $patients = $filteredQuery->orderBy('entry_date', 'desc')
                 ->orderBy('id', 'desc')
-                ->paginate((int) $perPage);
+                ->paginate(max(1, (int) $perPage));
         }
 
         // Compute overall grantor utilization
@@ -764,6 +738,7 @@ class CreditPromissoryController extends Controller
      */
     public function nbbPatients(Request $request)
     {
+        $this->authorizeCreditAccess($request, true);
         $program = $request->input('program', 'all'); // 'all', 'nbb', 'non_nbb', 'vawc'
         $year = $request->input('year', 'All');
         $month = $request->input('month', 'All');
@@ -907,7 +882,7 @@ class CreditPromissoryController extends Controller
         } else {
             $patients = $filteredQuery->orderBy('entry_date', 'desc')
                 ->orderBy('id', 'desc')
-                ->paginate((int) $perPage);
+                ->paginate(max(1, (int) $perPage));
         }
 
         return response()->json([
@@ -958,6 +933,7 @@ class CreditPromissoryController extends Controller
      */
     public function reports(Request $request)
     {
+        $this->authorizeCreditAccess($request, true);
         $year = $request->input('year', 'All');
         $category = $request->input('category', 'All');
         $grantorCategory = $request->input('grantor_category', 'All');

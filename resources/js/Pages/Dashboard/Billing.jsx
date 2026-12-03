@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { Head, router } from '@inertiajs/react';
 import PortalLayout from '@/Layouts/PortalLayout';
 import Modal from '@/Components/Modal';
@@ -17,8 +17,6 @@ export default function Billing({
     archivePagination = { current_page: 1, last_page: 1, per_page: 50, total: 0, from: 0, to: 0 },
     totalArchivedCount = 0, 
     archiveSearch = '', 
-    archivePage = 1,
-    archivePerPage = 50,
     canGenerateReports = false,
     canViewMayGoHome = true,
     isBillingHead = false,
@@ -282,7 +280,7 @@ export default function Billing({
         }, 350);
 
         return () => clearTimeout(timer);
-    }, [searchTerm, activeTab]);
+    }, [searchTerm, activeTab, archivePagination.per_page]);
 
     // Navigation and Pagination Handlers for Archives
     const navigateArchive = (page, perPage = archivePagination.per_page, search = searchTerm) => {

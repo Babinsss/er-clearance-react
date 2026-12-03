@@ -6,16 +6,23 @@ export function isErWard(wardStr) {
     return ward === 'emergency room' || ward === 'er' || ward.includes('emergency');
 }
 
-export function supportsAdditionalClearance(wardStr) {
+export function isOutpatientWard(wardStr) {
     const ward = (wardStr || '').toLowerCase().trim();
-    const isEr = isErWard(ward);
-    const isOutpatient =
+    return (
         ward.includes('outpatient') ||
         ward.includes('opd') ||
         ward.includes('hemodialysis') ||
         ward.includes('dialysis') ||
-        ward.includes('hdu');
-    return !isEr && !isOutpatient;
+        ward.includes('hdu')
+    );
+}
+
+export function isAdmittedWard(wardStr) {
+    return !isErWard(wardStr) && !isOutpatientWard(wardStr);
+}
+
+export function supportsAdditionalClearance(wardStr) {
+    return isAdmittedWard(wardStr);
 }
 
 export function parseArrivalDate(value) {
@@ -92,6 +99,10 @@ export function departmentsMatch(targetDept = '', candidateDept = '') {
     if (cleanTarget === 'HDU' && (cleanD === 'HDU' || cleanD === 'CKD' || cleanD === 'DIALYSIS' || cleanD === 'DIALYSIS UNIT' || cleanD === 'HEMODIALYSIS')) return true;
     if (cleanTarget === 'CARDIO PULMO' && (cleanD.includes('CARDIO') || cleanD.includes('ECG'))) return true;
     if (cleanTarget === 'NICU' && (cleanD === 'NICU' || cleanD === 'NICU WARD' || cleanD.includes('NEONATAL'))) return true;
+    if (cleanTarget === 'CSR' && (cleanD.includes('CSR') || cleanD.includes('SUPPLIES'))) return true;
+    if (cleanTarget === 'LABORATORY' && cleanD.includes('LAB')) return true;
+    if (cleanTarget === 'RADIOLOGY' && (cleanD.includes('RADIO') || cleanD.includes('XRAY'))) return true;
+    if (cleanTarget === 'PHARMACY' && cleanD.includes('PHARM')) return true;
     return false;
 }
 
