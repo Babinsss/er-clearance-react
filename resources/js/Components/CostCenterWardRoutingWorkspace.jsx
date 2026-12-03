@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import OxygenRemarksModal from '@/Components/OxygenRemarksModal';
 import WardErFlagsSection from '@/Components/WardErFlagsSection';
 import useWardRoutingForm from '@/hooks/useWardRoutingForm';
@@ -13,6 +14,7 @@ export default function CostCenterWardRoutingWorkspace({
     onToast,
 }) {
     const isErTarget = targetWard === 'Emergency Room';
+    const queueSearchRef = useRef(null);
     const {
         activeTab,
         setActiveTab,
@@ -47,6 +49,21 @@ export default function CostCenterWardRoutingWorkspace({
         },
     });
 
+    useEffect(() => {
+        const handleSlashShortcut = (event) => {
+            if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
+            if (showOxygenModal) return;
+            const target = event.target;
+            if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) {
+                return;
+            }
+            event.preventDefault();
+            queueSearchRef.current?.focus();
+        };
+        window.addEventListener('keydown', handleSlashShortcut);
+        return () => window.removeEventListener('keydown', handleSlashShortcut);
+    }, [showOxygenModal]);
+
     return (
         <div className="flex-1 flex flex-col lg:flex-row gap-6 min-w-0">
             {/* WARD PATIENT ROUTING FORM */}
@@ -72,11 +89,12 @@ export default function CostCenterWardRoutingWorkspace({
 
                 <form onSubmit={handleRoutePatient} className="space-y-4">
                     <div>
-                        <label className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-1 flex justify-between">
+                        <label htmlFor="cc-ward-hospital-no" className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-1 flex justify-between">
                             <span>Hospital Number</span>
-                            {isSearching && <span className="text-teal-500 animate-pulse motion-reduce:animate-none">Searching...</span>}
+                            {isSearching && <span className="text-teal-600 font-semibold">Searching...</span>}
                         </label>
                         <input
+                            id="cc-ward-hospital-no"
                             type="text"
                             value={form.hospital_number}
                             onChange={(e) => setForm({ ...form, hospital_number: e.target.value })}
@@ -87,13 +105,14 @@ export default function CostCenterWardRoutingWorkspace({
                     </div>
 
                     <div className="bg-slate-50 p-3 rounded-lg border border-slate-200">
-                        <label className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-1">Patient Name</label>
+                        <span className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-1">Patient Name</span>
                         {isSearching ? (
                             <div className="w-full h-8 bg-slate-200 animate-pulse motion-reduce:animate-none rounded border border-slate-300"></div>
                         ) : (
                             <div>
                                 <input
                                     type="text"
+                                    aria-label="Patient Name"
                                     value={form.patient_name}
                                     readOnly
                                     className="w-full px-0 py-1 bg-transparent border-transparent text-sm font-bold text-slate-800 focus:ring-0 uppercase cursor-default"
@@ -113,10 +132,11 @@ export default function CostCenterWardRoutingWorkspace({
                     </div>
 
                     <div>
-                        <label className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-1">
+                        <label htmlFor="cc-ward-arrival" className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-1">
                             {isErTarget ? 'Arrival Time' : 'Date Admitted'}
                         </label>
                         <input
+                            id="cc-ward-arrival"
                             type={isErTarget ? 'datetime-local' : 'date'}
                             value={form.arrival_datetime}
                             onChange={(e) => setForm({ ...form, arrival_datetime: e.target.value })}
@@ -126,8 +146,9 @@ export default function CostCenterWardRoutingWorkspace({
                     </div>
 
                     <div>
-                        <label className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-1">Disposition</label>
+                        <label htmlFor="cc-ward-disposition" className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-1">Disposition</label>
                         <select
+                            id="cc-ward-disposition"
                             value={form.disposition}
                             onChange={(e) => setForm({ ...form, disposition: e.target.value })}
                             className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-teal-500"
@@ -204,8 +225,9 @@ export default function CostCenterWardRoutingWorkspace({
 
                     <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
                         <div className="relative w-full sm:w-64">
-                            <svg className="w-4 h-4 absolute left-3 top-2.5 text-slate-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+                            <svg className="w-4 h-4 absolute left-3 top-2.5 text-slate-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
                             <input
+                                ref={queueSearchRef}
                                 type="text"
                                 value={queueSearch}
                                 onChange={(e) => setQueueSearch(e.target.value)}
@@ -213,15 +235,19 @@ export default function CostCenterWardRoutingWorkspace({
                                 placeholder="Search queue (name or #)..."
                                 className="w-full pl-9 pr-8 py-1.5 rounded-lg border-slate-300 shadow-sm focus:ring-2 focus:ring-teal-500 focus:border-teal-500 text-sm transition-all"
                             />
-                            {queueSearch && (
+                            {queueSearch ? (
                                 <button
                                     type="button"
                                     onClick={() => setQueueSearch('')}
                                     aria-label={`Clear ${targetWard} queue search`}
-                                    className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600 text-xs font-bold"
+                                    className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600 p-0.5 rounded-full"
                                 >
-                                    ✕
+                                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M6 18L18 6M6 6l12 12"></path></svg>
                                 </button>
+                            ) : (
+                                <kbd className="hidden sm:inline-block absolute right-2.5 top-1.5 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-slate-400 bg-slate-100 border border-slate-200 rounded">
+                                    /
+                                </kbd>
                             )}
                         </div>
 
@@ -278,17 +304,17 @@ export default function CostCenterWardRoutingWorkspace({
                                                     <span className="bg-amber-100 text-amber-800 text-[11px] font-bold px-2 py-0.5 rounded border border-amber-300">OECB</span>
                                                 )}
                                                 {!tx.is_oecb && tx.is_for_procedure && (
-                                                    <span className="bg-indigo-100 text-indigo-800 text-[11px] font-bold px-2 py-0.5 rounded border border-indigo-300">Procedure</span>
+                                                    <span className="bg-sky-100 text-sky-800 text-[11px] font-bold px-2 py-0.5 rounded border border-sky-300">Procedure</span>
                                                 )}
-                                                <span className="text-xs text-slate-400 font-mono border border-slate-200 px-2 py-0.5 rounded bg-slate-50">{tx.hospital_number}</span>
+                                                <span className="text-xs text-slate-400 font-mono tabular-nums border border-slate-200 px-2 py-0.5 rounded bg-slate-50">{tx.hospital_number}</span>
                                             </h4>
                                             <p className="text-xs font-bold text-slate-500 uppercase tracking-wide mt-1">
-                                                Disposition: {tx.disposition || '—'}
-                                                {tx.encoded_by && <span className="ml-3 text-slate-400">· Routed by: {tx.encoded_by}</span>}
+                                                Disposition: {tx.disposition || '-'}
+                                                {tx.encoded_by && <span className="ml-3 text-slate-400">Routed by: {tx.encoded_by}</span>}
                                             </p>
                                             {!tx.is_oecb && tx.is_for_procedure && tx.procedure_type && (
-                                                <p className="text-xs text-indigo-900 mt-1">
-                                                    <span className="font-bold text-indigo-700 uppercase tracking-wide">Procedure:</span>{' '}
+                                                <p className="text-xs text-sky-900 mt-1">
+                                                    <span className="font-bold text-sky-700 uppercase tracking-wide">Procedure:</span>{' '}
                                                     <span className="font-semibold">{tx.procedure_type}</span>
                                                 </p>
                                             )}

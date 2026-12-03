@@ -1,0 +1,169 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-04T00:08:00+08:00",
+  "title": "Design System: RMPH Clearance",
+  "extensions": {
+    "colorMeta": {
+      "clinical-teal": {
+        "role": "primary",
+        "displayName": "Clinical Teal",
+        "canonical": "#0d9488",
+        "tonalRamp": ["#042f2e", "#134e4a", "#115e59", "#0f766e", "#0d9488", "#14b8a6", "#5eead4", "#f0fdfa"]
+      },
+      "midnight-slate": {
+        "role": "neutral",
+        "displayName": "Midnight Slate",
+        "canonical": "#0f172a",
+        "tonalRamp": ["#020617", "#0f172a", "#1e293b", "#334155", "#64748b", "#94a3b8", "#cbd5e1", "#f8fafc"]
+      },
+      "ward-canvas": {
+        "role": "neutral",
+        "displayName": "Ward Canvas",
+        "canonical": "#f1f5f9",
+        "tonalRamp": ["#0f172a", "#1e293b", "#334155", "#64748b", "#94a3b8", "#cbd5e1", "#e2e8f0", "#f1f5f9"]
+      },
+      "status-cleared": {
+        "role": "semantic",
+        "displayName": "Status Cleared",
+        "canonical": "#059669",
+        "tonalRamp": ["#022c22", "#064e3b", "#065f46", "#047857", "#059669", "#10b981", "#6ee7b7", "#ecfdf5"]
+      },
+      "status-pending": {
+        "role": "semantic",
+        "displayName": "Status Pending",
+        "canonical": "#d97706",
+        "tonalRamp": ["#451a03", "#78350f", "#92400e", "#b45309", "#d97706", "#f59e0b", "#fcd34d", "#fffbeb"]
+      },
+      "status-alert": {
+        "role": "semantic",
+        "displayName": "Status Alert",
+        "canonical": "#e11d48",
+        "tonalRamp": ["#4c0519", "#881337", "#9f1239", "#be123c", "#e11d48", "#f43f5e", "#fda4af", "#fff1f2"]
+      }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display", "purpose": "Login masthead and TV queue callouts." },
+      "headline": { "displayName": "Headline", "purpose": "Station headers, page headings, and modal titles." },
+      "title": { "displayName": "Title", "purpose": "Patient names and queue card subheaders." },
+      "body": { "displayName": "Body", "purpose": "Form inputs, remarks, and operational table rows." },
+      "label": { "displayName": "Label", "purpose": "Uppercase field labels, table headers, and status pills." },
+      "mono": { "displayName": "Identifier Mono", "purpose": "Encounter codes, hospital numbers, timestamps, and durations." }
+    },
+    "shadows": [
+      { "name": "card-rest", "value": "0 1px 2px 0 rgba(15, 23, 42, 0.05)", "purpose": "Subtle crisp lift on white cards over slate canvases." },
+      { "name": "nav-bar", "value": "0 4px 6px -1px rgba(15, 23, 42, 0.1)", "purpose": "Grounds the Midnight Slate top navigation bar." },
+      { "name": "modal-overlay", "value": "0 25px 50px -12px rgba(15, 23, 42, 0.25)", "purpose": "Elevates dialogs and confirmations above blurred backdrops." }
+    ],
+    "motion": [
+      { "name": "ease-standard", "value": "cubic-bezier(0.4, 0, 0.2, 1)", "purpose": "Default 150ms button, input, and hover state transitions." },
+      { "name": "fade-in", "value": "0.25s ease-out", "purpose": "Smooth appearance for newly rendered queue cards and TV entries." },
+      { "name": "slide-in-top", "value": "0.25s ease-out", "purpose": "Toast notification entry from top-right." }
+    ],
+    "breakpoints": [
+      { "name": "sm", "value": "640px" },
+      { "name": "md", "value": "768px" },
+      { "name": "lg", "value": "1024px" },
+      { "name": "xl", "value": "1280px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Primary clinical action button for clearing stations, routing clearances, and saving records.",
+      "html": "<button type=\"button\" class=\"ds-btn-primary\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M5 13l4 4L19 7\"/></svg><span>Clear Department</span></button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; gap: 8px; border-radius: 8px; border: 1px solid transparent; background: #0d9488; padding: 8px 16px; font-family: Figtree, sans-serif; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #ffffff; cursor: pointer; transition: background-color 0.15s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.15s; } .ds-btn-primary:hover { background: #0f766e; } .ds-btn-primary:active { background: #115e59; } .ds-btn-primary:focus-visible { outline: 2px solid #0d9488; outline-offset: 2px; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Neutral outlined button for cancel actions, print secondary controls, and filter resets.",
+      "html": "<button type=\"button\" class=\"ds-btn-secondary\">Cancel</button>",
+      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; gap: 8px; border-radius: 8px; border: 1px solid #cbd5e1; background: #ffffff; padding: 8px 16px; font-family: Figtree, sans-serif; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #334155; cursor: pointer; box-shadow: 0 1px 2px 0 rgba(15, 23, 42, 0.05); transition: background-color 0.15s; } .ds-btn-secondary:hover { background: #f8fafc; } .ds-btn-secondary:focus-visible { outline: 2px solid #0d9488; outline-offset: 2px; }"
+    },
+    {
+      "name": "Danger Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Destructive confirmation action for cancelling or deleting routed transactions.",
+      "html": "<button type=\"button\" class=\"ds-btn-danger\">Cancel Clearance</button>",
+      "css": ".ds-btn-danger { display: inline-flex; align-items: center; gap: 8px; border-radius: 8px; border: 1px solid transparent; background: #e11d48; padding: 8px 16px; font-family: Figtree, sans-serif; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #ffffff; cursor: pointer; transition: background-color 0.15s; } .ds-btn-danger:hover { background: #be123c; } .ds-btn-danger:focus-visible { outline: 2px solid #e11d48; outline-offset: 2px; }"
+    },
+    {
+      "name": "Text Input Field",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "Standard form input with slate-50 resting fill that lifts to crisp white with teal focus ring.",
+      "html": "<div class=\"ds-field\"><label class=\"ds-field-label\" for=\"hosp-num\">Hospital Number</label><input id=\"hosp-num\" type=\"text\" class=\"ds-input\" value=\"000000128607\" /></div>",
+      "css": ".ds-field { display: flex; flex-direction: column; gap: 4px; font-family: Figtree, sans-serif; } .ds-field-label { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; } .ds-input { border-radius: 8px; border: 1px solid #cbd5e1; background: #f8fafc; padding: 8px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; font-weight: 600; color: #0f172a; box-shadow: 0 1px 2px 0 rgba(15, 23, 42, 0.05); transition: background-color 0.15s, border-color 0.15s; } .ds-input:focus { outline: none; background: #ffffff; border-color: #0d9488; box-shadow: 0 0 0 2px rgba(13, 148, 136, 0.25); }"
+    },
+    {
+      "name": "Top Navigation Bar",
+      "kind": "nav",
+      "refersTo": "nav-bar",
+      "description": "Midnight Slate header anchored by a 4px Clinical Teal accent line.",
+      "html": "<nav class=\"ds-nav\"><div class=\"ds-nav-brand\"><span class=\"ds-nav-title\">RMPH <span class=\"ds-nav-accent\">Clearance</span></span></div><div class=\"ds-nav-actions\"><span class=\"ds-user-pill\"><span class=\"ds-dot\"></span>ER NURSE</span><button type=\"button\" class=\"ds-logout\">Log Out</button></div></nav>",
+      "css": ".ds-nav { display: flex; align-items: center; justify-content: space-between; background: #0f172a; border-bottom: 4px solid #14b8a6; color: #ffffff; padding: 12px 24px; font-family: Figtree, sans-serif; box-shadow: 0 4px 6px -1px rgba(15, 23, 42, 0.1); } .ds-nav-title { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; } .ds-nav-accent { color: #2dd4bf; } .ds-nav-actions { display: flex; align-items: center; gap: 12px; } .ds-user-pill { display: inline-flex; align-items: center; gap: 8px; background: #1e293b; border: 1px solid #334155; border-radius: 9999px; padding: 6px 14px; font-size: 12px; font-weight: 800; letter-spacing: 0.04em; } .ds-dot { width: 8px; height: 8px; border-radius: 9999px; background: #2dd4bf; } .ds-logout { border: 1px solid #475569; border-radius: 6px; background: transparent; color: #ffffff; padding: 6px 14px; font-size: 12px; font-weight: 700; text-transform: uppercase; cursor: pointer; transition: background-color 0.15s; } .ds-logout:hover { background: #1e293b; }"
+    },
+    {
+      "name": "Station Clearance Pill",
+      "kind": "chip",
+      "refersTo": "badge-status",
+      "description": "Inline cost-center sign-off pill communicating cleared vs. pending status at a glance.",
+      "html": "<div class=\"ds-pill-row\"><span class=\"ds-pill ds-pill-cleared\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"3\"><path d=\"M5 13l4 4L19 7\"/></svg>Pharmacy · 3m</span><span class=\"ds-pill ds-pill-pending\">CSR · Pending</span></div>",
+      "css": ".ds-pill-row { display: flex; flex-wrap: wrap; gap: 8px; font-family: Figtree, sans-serif; } .ds-pill { display: inline-flex; align-items: center; gap: 6px; border-radius: 9999px; padding: 3px 10px; font-size: 12px; font-weight: 700; } .ds-pill-cleared { background: #ecfdf5; color: #059669; border: 1px solid #a7f3d0; } .ds-pill-pending { background: #fffbeb; color: #d97706; border: 1px solid #fde68a; }"
+    },
+    {
+      "name": "Routed Patient Queue Card",
+      "kind": "card",
+      "refersTo": "card-queue",
+      "description": "Flat 1px-bordered patient queue card with monospace identifiers and embedded station status pills.",
+      "html": "<div class=\"ds-card\"><div class=\"ds-card-head\"><div><div class=\"ds-card-name\">DELA CRUZ, JUAN</div><div class=\"ds-card-meta\">HOSP #: 000000128607 · Emergency Room</div></div><span class=\"ds-card-badge\">Routing in Progress</span></div><div class=\"ds-card-stations\"><span class=\"ds-station-ok\">Pharmacy ✓</span><span class=\"ds-station-wait\">Laboratory · Pending</span></div></div>",
+      "css": ".ds-card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; font-family: Figtree, sans-serif; box-shadow: 0 1px 2px 0 rgba(15, 23, 42, 0.05); transition: border-color 0.15s; } .ds-card:hover { border-color: #99f6e4; } .ds-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; } .ds-card-name { font-size: 16px; font-weight: 700; color: #0f172a; } .ds-card-meta { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #64748b; margin-top: 2px; } .ds-card-badge { background: #fffbeb; color: #b45309; border: 1px solid #fde68a; border-radius: 9999px; padding: 3px 10px; font-size: 11px; font-weight: 700; } .ds-card-stations { display: flex; flex-wrap: wrap; gap: 8px; } .ds-station-ok { background: #ecfdf5; color: #059669; border: 1px solid #a7f3d0; border-radius: 8px; padding: 4px 10px; font-size: 12px; font-weight: 700; } .ds-station-wait { background: #fffbeb; color: #d97706; border: 1px solid #fde68a; border-radius: 8px; padding: 4px 10px; font-size: 12px; font-weight: 700; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Clinical Dispatch Board",
+    "overview": "RMPH Clearance is an Operate-first clinical coordination portal designed for rapid discharge handoffs across wards, ancillary cost centers, Billing & Claims, and administration at Roxas Memorial Provincial Hospital (Province of Capiz). Every surface prioritizes immediate queue scanability, unambiguous department sign-off states, and dependable real-time visibility over decorative ornament. The system pairs a calm, high-contrast operational slate canvas with clinical teal interactive controls and tightly reserved semantic status colors. Information density serves clinical speed: clerks and nurses see patient identifiers, wait times, and pending cost centers at a glance without fighting visual noise, oversized hero framing, or competing color schemes. Visual restraint is essential in a hospital workstation environment. We explicitly reject decorative clutter, loud alert animations on passive status indicators, unstyled framework defaults, and opaque technical error text.",
+    "keyCharacteristics": [
+      "Calm operational slate canvases paired with clinical teal primary actions and high-contrast typography.",
+      "Flat, crisp-bordered surfaces at rest so elevated dialogs and active popovers stand out immediately.",
+      "Strict semantic separation between brand navigation (midnight-slate and clinical-teal) and clinical queue state (status-cleared, status-pending, status-alert).",
+      "Dual-environment typography pairing geometric sans-serif prose (Figtree) with tabular monospace encounter and hospital codes.",
+      "Purposeful bilingual and high-contrast display adaptation for the public /tv-queue ER waiting-area screen and half-sheet landscape F07 printouts."
+    ],
+    "rules": [
+      {
+        "name": "The Single-Signal Status Rule",
+        "body": "Never mix decorative color into neutral badges or use clinical-teal to represent Pending or Delayed states. Teal means action or readiness; emerald means cleared; amber means waiting; rose means blocked, delayed, or destructive.",
+        "section": "colors"
+      },
+      {
+        "name": "The Monospace Identifier Rule",
+        "body": "Encounter codes (enccode), hospital numbers, and duration/financial readouts always render in monospace or tabular-nums so columns align vertically and digits (0/O, 1/l) never misread.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat-By-Default Rule",
+        "body": "Queue cards, tables, and form containers rest flat with 1px #e2e8f0 borders. Reserve strong elevation (shadow-2xl) and backdrop blur for modals (z-[100] to z-[400]) and floating toast notifications (z-[200]).",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do build all dialogs and confirmations on Components/Modal.jsx and Components/ConfirmDialog.jsx so Esc handling, backdrop click, focus trapping, and z-index layering stay consistent.",
+      "Do render encounter codes (enccode), hospital numbers, wait durations, and currency amounts in monospace or tabular-nums.",
+      "Do gate animate-pulse / animate-ping with motion-reduce:animate-none and reserve ping animation strictly for genuine high-priority alerts (never passive decorative dots).",
+      "Do preserve masked privacy names (Last - F.) and bilingual English + Hiligaynon/Filipino instructions on /tv-queue.",
+      "Do pair primary icons with explicit text labels or aria-label attributes on icon-only close/action buttons."
+    ],
+    "donts": [
+      "Don't use native browser alert() or confirm() calls, which freeze background WebSocket/polling updates.",
+      "Don't add thick left accent borders (border-l-4 / border-l-8) to standalone cards; use full 1px borders or subtle ring highlights instead.",
+      "Don't hide form checkboxes with display: none (hidden); use sr-only with visible focus rings so keyboard users can reach every toggle.",
+      "Don't surface technical jargon or \"Check console\" in UI error states; show plain-language recovery messages.",
+      "Don't re-introduce stock Breeze indigo (indigo-*) or Laravel red (#FF2D20) branding into RMPH Clearance views."
+    ]
+  }
+}

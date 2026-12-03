@@ -25,8 +25,8 @@ export default function Ward({
     const showAdditionalClearance = supportsAdditionalClearance(wardName);
     const isEr = isErWard(wardName);
 
-    const [toastMessage, setToastMessage] = useState(null);
-    const [nicuInspectModal, setNicuInspectModal] = useState({ open: false, patient: null, orders: [], loading: false });
+    const [toast, setToast] = useState(null);
+    const [nicuInspectModal, setNicuInspectModal] = useState({ open: false, patient: null, orders: [], loading: false, error: null });
     const [nicuClearTarget, setNicuClearTarget] = useState(null);
     const [isClearingNicu, setIsClearingNicu] = useState(false);
     const [nicuRemarkTarget, setNicuRemarkTarget] = useState(null);
@@ -37,6 +37,16 @@ export default function Ward({
     const [isRerouting, setIsRerouting] = useState(false);
 
     const previousClearedCount = useRef(clearedQueue.length);
+    const queueSearchRef = useRef(null);
+    const toastTimerRef = useRef(null);
+
+    const showToast = (text, isError = false) => {
+        if (toastTimerRef.current) {
+            clearTimeout(toastTimerRef.current);
+        }
+        setToast({ text, isError });
+        toastTimerRef.current = setTimeout(() => setToast(null), isError ? 4000 : 3000);
+    };
 
     const {
         activeTab,
@@ -70,15 +80,28 @@ export default function Ward({
         includeDiagnosisInSearch: true,
         includeErFlagsInPayload: true,
         onSuccess: () => {
-            setToastMessage('Patient successfully routed for clearance!');
-            setTimeout(() => setToastMessage(null), 3000);
+            showToast('Patient successfully routed for clearance!');
         },
         onError: (errors) => {
-            setToastMessage('Failed to route patient. Check inputs.');
-            setTimeout(() => setToastMessage(null), 3000);
-            console.error(errors);
+            const serverMessage = Object.values(errors || {}).flat().find(Boolean);
+            showToast(serverMessage || 'Failed to route patient. Check inputs.', true);
         },
     });
+
+    useEffect(() => {
+        const handleSlashShortcut = (event) => {
+            if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
+            if (showOxygenModal || nicuInspectModal.open || nicuClearTarget || nicuRemarkTarget || rerouteTarget) return;
+            const target = event.target;
+            if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) {
+                return;
+            }
+            event.preventDefault();
+            queueSearchRef.current?.focus();
+        };
+        window.addEventListener('keydown', handleSlashShortcut);
+        return () => window.removeEventListener('keydown', handleSlashShortcut);
+    }, [showOxygenModal, nicuInspectModal.open, nicuClearTarget, nicuRemarkTarget, rerouteTarget]);
 
     useEffect(() => {
         const reloadKeys = isNicuStation
@@ -118,15 +141,21 @@ export default function Ward({
     }, [clearedQueue.length]);
 
     const openNicuInspect = async (item) => {
-        setNicuInspectModal({ open: true, patient: item, orders: [], loading: true });
+        setNicuInspectModal({ open: true, patient: item, orders: [], loading: true, error: null });
         try {
             const res = await axios.get(`/clearance-data/fetch?enccode=${encodeURIComponent(item.enccode)}`, {
                 headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
             });
             const payload = res.data?.props || res.data?.data || res.data || {};
-            setNicuInspectModal({ open: true, patient: item, orders: payload.nicuOrders || [], loading: false });
+            setNicuInspectModal({ open: true, patient: item, orders: payload.nicuOrders || [], loading: false, error: null });
         } catch {
-            setNicuInspectModal({ open: true, patient: item, orders: [], loading: false });
+            setNicuInspectModal({
+                open: true,
+                patient: item,
+                orders: [],
+                loading: false,
+                error: 'Could not load NICU orders from iHOMIS. Close and try again before clearing.',
+            });
         }
     };
 
@@ -139,18 +168,16 @@ export default function Ward({
         }, {
             preserveScroll: true,
             onSuccess: () => {
-                setIsClearingNicu(false);
                 setNicuClearTarget(null);
-                setNicuInspectModal({ open: false, patient: null, orders: [], loading: false });
-                setToastMessage('NICU clearance recorded!');
-                setTimeout(() => setToastMessage(null), 3000);
+                setNicuInspectModal({ open: false, patient: null, orders: [], loading: false, error: null });
+                showToast('NICU clearance recorded!');
             },
-            onError: () => {
-                setIsClearingNicu(false);
+            onError: (errors) => {
+                const msg = Object.values(errors || {}).flat().find(Boolean);
                 setNicuClearTarget(null);
-                setToastMessage('Failed to clear NICU station. Please try again.');
-                setTimeout(() => setToastMessage(null), 4000);
+                showToast(msg || 'Failed to clear NICU station. Please try again.', true);
             },
+            onFinish: () => setIsClearingNicu(false),
         });
     };
 
@@ -171,11 +198,12 @@ export default function Ward({
 
                     <form onSubmit={handleRoutePatient} className="space-y-5 flex-1">
                         <div>
-                            <label className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-1 flex justify-between">
+                            <label htmlFor="ward-hospital-number" className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-1 flex justify-between">
                                 <span>Hospital Number</span>
-                                {isSearching && <span className="text-teal-500 animate-pulse motion-reduce:animate-none">Searching...</span>}
+                                {isSearching && <span className="text-teal-600 font-semibold">Searching...</span>}
                             </label>
                             <input 
+                                id="ward-hospital-number"
                                 type="text" 
                                 value={form.hospital_number}
                                 onChange={e => setForm({...form, hospital_number: e.target.value})}
@@ -186,13 +214,14 @@ export default function Ward({
                         </div>
 
                         <div className="bg-slate-50 p-3 rounded-lg border border-slate-200">
-                            <label className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-1">Patient Name</label>
+                            <span className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-1">Patient Name</span>
                             {isSearching ? (
                                 <div className="w-full h-8 bg-slate-200 animate-pulse motion-reduce:animate-none rounded border border-slate-300"></div>
                             ) : (
                                 <div>
                                     <input 
                                         type="text" 
+                                        aria-label="Patient Name"
                                         value={form.patient_name}
                                         readOnly
                                         className="w-full px-0 py-1 bg-transparent border-transparent text-sm font-bold text-slate-800 focus:ring-0 uppercase cursor-default" 
@@ -212,10 +241,11 @@ export default function Ward({
                         </div>
 
                         <div>
-                            <label className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-1">
+                            <label htmlFor="ward-arrival-input" className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-1">
                                 {isEr ? 'Arrival Time' : 'Date Admitted'}
                             </label>
                             <input 
+                                id="ward-arrival-input"
                                 type={isEr ? 'datetime-local' : 'date'} 
                                 value={form.arrival_datetime}
                                 onChange={e => setForm({...form, arrival_datetime: e.target.value})}
@@ -225,8 +255,9 @@ export default function Ward({
                         </div>
 
                         <div>
-                            <label className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-1">Disposition</label>
+                            <label htmlFor="ward-disposition" className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-1">Disposition</label>
                             <select 
+                                id="ward-disposition"
                                 value={form.disposition}
                                 onChange={e => setForm({...form, disposition: e.target.value})}
                                 className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-teal-500" 
@@ -315,7 +346,7 @@ export default function Ward({
                             >
                                 <div className="min-w-0">
                                     <div className="text-xs font-extrabold uppercase tracking-wide flex items-center gap-1.5">
-                                        <span>Baby · NICU Clearance</span>
+                                        <span>Baby / NICU Clearance</span>
                                         {isNicuStation && (
                                             <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-700">Current</span>
                                         )}
@@ -416,8 +447,9 @@ export default function Ward({
                         
                         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
                             <div className="relative w-full sm:w-64">
-                                <svg className="w-4 h-4 absolute left-3 top-2.5 text-slate-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+                                <svg className="w-4 h-4 absolute left-3 top-2.5 text-slate-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
                                 <input
+                                    ref={queueSearchRef}
                                     type="text"
                                     value={queueSearch}
                                     onChange={(e) => setQueueSearch(e.target.value)}
@@ -425,15 +457,19 @@ export default function Ward({
                                     placeholder="Search queue (name or #)..."
                                     className="w-full pl-9 pr-8 py-1.5 rounded-lg border-slate-300 shadow-sm focus:ring-2 focus:ring-teal-500 focus:border-teal-500 text-sm transition-all"
                                 />
-                                {queueSearch && (
+                                {queueSearch ? (
                                     <button
                                         type="button"
                                         onClick={() => setQueueSearch('')}
                                         aria-label="Clear queue search"
-                                        className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600 text-xs font-bold"
+                                        className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600 p-0.5 rounded-full"
                                     >
-                                        ✕
+                                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M6 18L18 6M6 6l12 12"></path></svg>
                                     </button>
+                                ) : (
+                                    <kbd className="hidden sm:inline-block absolute right-2.5 top-1.5 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-slate-400 bg-slate-100 border border-slate-200 rounded">
+                                        /
+                                    </kbd>
                                 )}
                             </div>
 
@@ -561,8 +597,9 @@ export default function Ward({
                                                             Cleared {new Date(item.cleared_date).toLocaleString()}
                                                         </div>
                                                     </div>
-                                                    <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-md">
-                                                        ✓ NICU Cleared
+                                                    <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-md">
+                                                        <svg className="w-3.5 h-3.5 text-emerald-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M5 13l4 4L19 7"></path></svg>
+                                                        <span>NICU Cleared</span>
                                                     </span>
                                                 </div>
                                             ))}
@@ -615,25 +652,25 @@ export default function Ward({
                                                         <span className="bg-amber-100 text-amber-800 text-[11px] font-bold px-2 py-0.5 rounded border border-amber-300">OECB</span>
                                                     )}
                                                     {!tx.is_oecb && tx.is_for_procedure && (
-                                                        <span className="bg-indigo-100 text-indigo-800 text-[11px] font-bold px-2 py-0.5 rounded border border-indigo-300">Procedure</span>
+                                                        <span className="bg-sky-100 text-sky-800 text-[11px] font-bold px-2 py-0.5 rounded border border-sky-300">Procedure</span>
                                                     )}
                                                     {tx.requires_or && (
                                                         <span className="bg-teal-100 text-teal-800 text-[11px] font-bold px-2 py-0.5 rounded border border-teal-300">+ OR</span>
                                                     )}
                                                     {tx.requires_nicu && (
-                                                        <span className="bg-sky-100 text-sky-800 text-[11px] font-bold px-2 py-0.5 rounded border border-sky-300">Baby · NICU</span>
+                                                        <span className="bg-sky-100 text-sky-800 text-[11px] font-bold px-2 py-0.5 rounded border border-sky-300">Baby / NICU</span>
                                                     )}
                                                     {Number(tx.reroute_count) > 0 && (
                                                         <span className="bg-amber-100 text-amber-900 text-[11px] font-bold px-2 py-0.5 rounded border border-amber-300">
-                                                            Re-routed{Number(tx.reroute_count) > 1 ? ` ×${tx.reroute_count}` : ''}
+                                                            Re-routed{Number(tx.reroute_count) > 1 ? ` x${tx.reroute_count}` : ''}
                                                         </span>
                                                     )}
-                                                    <span className="text-xs text-slate-400 font-mono border border-slate-200 px-2 py-0.5 rounded bg-slate-50">{tx.hospital_number}</span>
+                                                    <span className="text-xs text-slate-400 font-mono tabular-nums border border-slate-200 px-2 py-0.5 rounded bg-slate-50">{tx.hospital_number}</span>
                                                 </h4>
                                                 <p className="text-xs font-bold text-slate-500 uppercase tracking-wide mt-1">Disposition: {tx.disposition}</p>
                                                 {!tx.is_oecb && tx.is_for_procedure && tx.procedure_type && (
-                                                    <p className="text-xs text-indigo-900 mt-1">
-                                                        <span className="font-bold text-indigo-700 uppercase tracking-wide">Procedure:</span>{' '}
+                                                    <p className="text-xs text-sky-900 mt-1">
+                                                        <span className="font-bold text-sky-700 uppercase tracking-wide">Procedure:</span>{' '}
                                                         <span className="font-semibold">{tx.procedure_type}</span>
                                                     </p>
                                                 )}
@@ -707,7 +744,7 @@ export default function Ward({
                                                         ) : (
                                                             <div className="space-y-1">
                                                                 <span className="text-amber-600 text-xs font-bold flex items-center justify-center space-x-1">
-                                                                    <svg className="w-3 h-3 animate-pulse motion-reduce:animate-none" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                                                                    <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                                                                     <span>Pending</span>
                                                                 </span>
                                                                 {deptRemark && (
@@ -776,24 +813,28 @@ export default function Ward({
             {/* NICU ORDER INSPECTION MODAL */}
             <Modal
                 show={nicuInspectModal.open}
-                onClose={() => setNicuInspectModal({ open: false, patient: null, orders: [], loading: false })}
+                onClose={() => {
+                    if (!isClearingNicu) setNicuInspectModal({ open: false, patient: null, orders: [], loading: false, error: null });
+                }}
+                closeable={!isClearingNicu}
                 maxWidth="lg"
                 zIndexClass="z-[350]"
             >
                 <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
                     <div>
                         <h3 className="text-base font-bold text-slate-800">
-                            NICU Clearance Inspection — {nicuInspectModal.patient?.name}
+                            NICU Clearance Inspection: {nicuInspectModal.patient?.name}
                         </h3>
                         <p className="text-xs text-slate-500">
-                            From {nicuInspectModal.patient?.ward} · Hosp #: {nicuInspectModal.patient?.hospital_number}
+                            From {nicuInspectModal.patient?.ward} | Hosp #: <span className="font-mono tabular-nums">{nicuInspectModal.patient?.hospital_number}</span>
                         </p>
                     </div>
                     <button
                         type="button"
                         aria-label="Close modal"
-                        onClick={() => setNicuInspectModal({ open: false, patient: null, orders: [], loading: false })}
-                        className="text-slate-400 hover:text-slate-600 p-1 rounded-lg transition-colors"
+                        disabled={isClearingNicu}
+                        onClick={() => setNicuInspectModal({ open: false, patient: null, orders: [], loading: false, error: null })}
+                        className="text-slate-400 hover:text-slate-600 p-1 rounded-lg transition-colors disabled:opacity-50"
                     >
                         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                     </button>
@@ -801,6 +842,10 @@ export default function Ward({
                 <div className="p-6 space-y-4">
                     {nicuInspectModal.loading ? (
                         <div className="text-sm text-slate-500 py-6 text-center">Loading iHOMIS records...</div>
+                    ) : nicuInspectModal.error ? (
+                        <div role="alert" className="bg-rose-50 border border-rose-200 rounded-lg p-4 text-sm text-rose-800 font-medium">
+                            {nicuInspectModal.error}
+                        </div>
                     ) : nicuInspectModal.orders.length === 0 ? (
                         <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-4 text-sm text-emerald-800 font-medium">
                             No pending NICU-specific charges found in iHOMIS. Ready to clear if baby has no unsettled NICU items.
@@ -820,15 +865,16 @@ export default function Ward({
                     <div className="flex justify-end gap-3 pt-2 border-t border-slate-100">
                         <button
                             type="button"
-                            onClick={() => setNicuInspectModal({ open: false, patient: null, orders: [], loading: false })}
+                            onClick={() => setNicuInspectModal({ open: false, patient: null, orders: [], loading: false, error: null })}
                             className="px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-lg"
                         >
                             Close
                         </button>
                         <button
                             type="button"
+                            disabled={nicuInspectModal.loading || Boolean(nicuInspectModal.error)}
                             onClick={() => setNicuClearTarget(nicuInspectModal.patient)}
-                            className="px-4 py-2 text-sm font-bold bg-sky-600 hover:bg-sky-700 text-white rounded-lg shadow-sm"
+                            className="px-4 py-2 text-sm font-bold bg-sky-600 hover:bg-sky-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white rounded-lg shadow-sm"
                         >
                             Clear NICU
                         </button>
@@ -850,6 +896,7 @@ export default function Ward({
             <Modal
                 show={Boolean(nicuRemarkTarget)}
                 onClose={() => { if (!isSavingNicuRemark) setNicuRemarkTarget(null); }}
+                closeable={!isSavingNicuRemark}
                 maxWidth="md"
                 zIndexClass="z-[400]"
             >
@@ -861,8 +908,9 @@ export default function Ward({
                     <button
                         type="button"
                         aria-label="Close modal"
+                        disabled={isSavingNicuRemark}
                         onClick={() => { if (!isSavingNicuRemark) setNicuRemarkTarget(null); }}
-                        className="text-slate-400 hover:text-slate-600 p-1 rounded-lg transition-colors"
+                        className="text-slate-400 hover:text-slate-600 p-1 rounded-lg transition-colors disabled:opacity-50"
                     >
                         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                     </button>
@@ -879,16 +927,14 @@ export default function Ward({
                         }, {
                             preserveScroll: true,
                             onSuccess: () => {
-                                setIsSavingNicuRemark(false);
                                 setNicuRemarkTarget(null);
-                                setToastMessage('NICU pending remark updated.');
-                                setTimeout(() => setToastMessage(null), 3000);
+                                showToast('NICU pending remark updated.');
                             },
-                            onError: () => {
-                                setIsSavingNicuRemark(false);
-                                setToastMessage('Failed to save NICU pending remark.');
-                                setTimeout(() => setToastMessage(null), 3500);
+                            onError: (errors) => {
+                                const msg = Object.values(errors || {}).flat().find(Boolean);
+                                showToast(msg || 'Failed to save NICU pending remark.', true);
                             },
+                            onFinish: () => setIsSavingNicuRemark(false),
                         });
                     }}
                     className="p-6 space-y-4"
@@ -964,20 +1010,17 @@ export default function Ward({
                         }, {
                             preserveScroll: true,
                             onSuccess: () => {
-                                setIsRerouting(false);
                                 setRerouteTarget(null);
                                 setRerouteReason('');
                                 setActiveTab('active');
                                 setHighlightedEnccode(targetEnccode);
-                                setToastMessage('Patient re-routed! All cost centers are pending verification again.');
-                                setTimeout(() => setToastMessage(null), 4000);
+                                showToast('Patient re-routed! All cost centers are pending verification again.');
                             },
                             onError: (errors) => {
                                 const msg = Object.values(errors || {}).flat().find(Boolean);
-                                setIsRerouting(false);
-                                setToastMessage(msg || 'Failed to re-route clearance. Please try again.');
-                                setTimeout(() => setToastMessage(null), 4000);
+                                showToast(msg || 'Failed to re-route clearance. Please try again.', true);
                             },
+                            onFinish: () => setIsRerouting(false),
                         });
                     }}
                     className="p-6 space-y-4"
@@ -1044,13 +1087,27 @@ export default function Ward({
                 </form>
             </Modal>
 
-            {toastMessage && (
-                <div className="fixed top-6 right-6 z-[200] flex items-center bg-teal-600 text-white px-5 py-3.5 rounded-xl shadow-2xl animate-slide-in-top motion-reduce:animate-none">
-                    <div className="bg-teal-500 rounded-full p-1 mr-3">
-                        <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M5 13l4 4L19 7"></path></svg>
+            {toast && (
+                <div
+                    role={toast.isError ? 'alert' : 'status'}
+                    className={`fixed top-6 right-6 z-[200] flex items-center text-white px-5 py-3.5 rounded-xl shadow-2xl animate-slide-in-top motion-reduce:animate-none ${
+                        toast.isError ? 'bg-rose-600' : 'bg-teal-600'
+                    }`}
+                >
+                    <div className={`rounded-full p-1 mr-3 ${toast.isError ? 'bg-rose-500' : 'bg-teal-500'}`}>
+                        {toast.isError ? (
+                            <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M6 18L18 6M6 6l12 12"></path></svg>
+                        ) : (
+                            <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M5 13l4 4L19 7"></path></svg>
+                        )}
                     </div>
-                    <span className="font-bold text-sm tracking-wide">{toastMessage}</span>
-                    <button type="button" aria-label="Dismiss notification" onClick={() => setToastMessage(null)} className="ml-4 text-teal-200 hover:text-white transition-colors">
+                    <span className="font-bold text-sm tracking-wide">{toast.text}</span>
+                    <button
+                        type="button"
+                        aria-label="Dismiss notification"
+                        onClick={() => setToast(null)}
+                        className={`ml-4 transition-colors ${toast.isError ? 'text-rose-200 hover:text-white' : 'text-teal-200 hover:text-white'}`}
+                    >
                         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                     </button>
                 </div>

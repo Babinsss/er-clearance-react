@@ -45,11 +45,33 @@ export default function Billing({
     const [cacClearTarget, setCacClearTarget] = useState(null);
     const [isClearingCac, setIsClearingCac] = useState(false);
     const [cacToast, setCacToast] = useState(null);
+    const routingSearchInputRef = useRef(null);
+    const archiveSearchInputRef = useRef(null);
 
     const activeInspectPatient = useMemo(() => {
         if (!inspectPatient) return null;
         return routedPatients.find((p) => p.enccode === inspectPatient.enccode) || inspectPatient;
     }, [routedPatients, inspectPatient]);
+
+    useEffect(() => {
+        const handleSlashShortcut = (event) => {
+            if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
+            if (inspectPatient || inspectCostCenter || cacClearTarget) return;
+            const target = event.target;
+            if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) {
+                return;
+            }
+            if (activeTab === 'routing' && routingSubView === 'queue') {
+                event.preventDefault();
+                routingSearchInputRef.current?.focus();
+            } else if (!isQmoUser && (activeTab === 'ready' || activeTab === 'archived')) {
+                event.preventDefault();
+                archiveSearchInputRef.current?.focus();
+            }
+        };
+        window.addEventListener('keydown', handleSlashShortcut);
+        return () => window.removeEventListener('keydown', handleSlashShortcut);
+    }, [activeTab, routingSubView, isQmoUser, inspectPatient, inspectCostCenter, cacClearTarget]);
 
     const executeClearCacOffHours = () => {
         if (!cacClearTarget) return;
@@ -522,11 +544,10 @@ export default function Billing({
 
                     {/* Navigation Tabs */}
                     <nav className="flex-1 space-y-1.5">
-                        {/* 1. ROUTING MONITOR TAB */}
                         <button 
                             type="button"
                             onClick={() => setActiveTab('routing')} 
-                            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all border ${
+                            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-colors border ${
                                 activeTab === 'routing' 
                                     ? 'bg-amber-50 text-amber-900 border-amber-200 shadow-sm' 
                                     : 'text-slate-600 hover:bg-slate-50 border-transparent'
@@ -536,10 +557,7 @@ export default function Billing({
                                 <span className={`p-1.5 rounded-lg ${activeTab === 'routing' ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-500'}`}>
                                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"></path></svg>
                                 </span>
-                                <div className="text-left">
-                                    <span className="block font-bold">Routing Monitor</span>
-                                    <span className={`text-[11px] font-normal ${activeTab === 'routing' ? 'text-amber-800/80' : 'text-slate-500'}`}>Active routing &amp; speed</span>
-                                </div>
+                                <span>Routing Monitor</span>
                             </div>
                             <span className={`text-[11px] px-2 py-0.5 rounded-full font-mono tabular-nums font-bold ${
                                 routedPatients.length > 0 ? 'bg-amber-600 text-white' : 'bg-slate-200 text-slate-600'
@@ -548,12 +566,11 @@ export default function Billing({
                             </span>
                         </button>
 
-                        {/* 2. READY FOR PRINT TAB */}
                         {!isQmoUser && (
                             <button 
                                 type="button"
                                 onClick={() => setActiveTab('ready')} 
-                                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all border ${
+                                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-colors border ${
                                     activeTab === 'ready' 
                                         ? 'bg-teal-50 text-teal-900 border-teal-200 shadow-sm' 
                                         : 'text-slate-600 hover:bg-slate-50 border-transparent'
@@ -563,10 +580,7 @@ export default function Billing({
                                     <span className={`p-1.5 rounded-lg ${activeTab === 'ready' ? 'bg-teal-100 text-teal-700' : 'bg-slate-100 text-slate-500'}`}>
                                         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                                     </span>
-                                    <div className="text-left">
-                                        <span className="block font-bold">Ready for Print</span>
-                                        <span className={`text-[11px] font-normal ${activeTab === 'ready' ? 'text-teal-800/80' : 'text-slate-500'}`}>Fully cleared queue</span>
-                                    </div>
+                                    <span>Ready for Print</span>
                                 </div>
                                 {clearedPatients.length > 0 && (
                                     <span className="bg-teal-600 text-white text-[11px] px-2 py-0.5 rounded-full font-mono tabular-nums font-bold">
@@ -576,12 +590,11 @@ export default function Billing({
                             </button>
                         )}
 
-                        {/* 3. PRINTED ARCHIVES TAB */}
                         {!isQmoUser && (
                             <button 
                                 type="button"
                                 onClick={() => setActiveTab('archived')} 
-                                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all border ${
+                                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-colors border ${
                                     activeTab === 'archived' 
                                         ? 'bg-slate-100 text-slate-900 border-slate-300 shadow-sm' 
                                         : 'text-slate-600 hover:bg-slate-50 border-transparent'
@@ -591,10 +604,7 @@ export default function Billing({
                                     <span className={`p-1.5 rounded-lg ${activeTab === 'archived' ? 'bg-slate-200 text-slate-800' : 'bg-slate-100 text-slate-500'}`}>
                                         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4"></path></svg>
                                     </span>
-                                    <div className="text-left">
-                                        <span className="block font-bold">Printed Archives</span>
-                                        <span className="text-[11px] text-slate-500 font-normal">Finalized masterlist</span>
-                                    </div>
+                                    <span>Printed Archives</span>
                                 </div>
                                 {totalArchivedCount > 0 && (
                                     <span className="bg-slate-600 text-white text-[11px] px-2 py-0.5 rounded-full font-mono tabular-nums font-bold">
@@ -604,12 +614,11 @@ export default function Billing({
                             </button>
                         )}
 
-                        {/* 4. ROUTED REPORTS TAB (HEAD OF BILLING & CLAIMS / ADMIN) */}
                         {canGenerateReports && (
                             <button
                                 type="button"
                                 onClick={() => setActiveTab('reports')}
-                                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all border ${
+                                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-colors border ${
                                     activeTab === 'reports'
                                         ? 'bg-teal-50 text-teal-900 border-teal-200 shadow-sm'
                                         : 'text-slate-600 hover:bg-slate-50 border-transparent'
@@ -619,20 +628,16 @@ export default function Billing({
                                     <span className={`p-1.5 rounded-lg ${activeTab === 'reports' ? 'bg-teal-600 text-white' : 'bg-slate-100 text-slate-500'}`}>
                                         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
                                     </span>
-                                    <div className="text-left">
-                                        <span className="block font-bold">Routed Reports</span>
-                                        <span className={`text-[11px] font-normal ${activeTab === 'reports' ? 'text-teal-800/80' : 'text-slate-500'}`}>Alphabetical &amp; disposition</span>
-                                    </div>
+                                    <span>Routed Reports</span>
                                 </div>
                             </button>
                         )}
 
-                        {/* 5. MAY GO HOME (iHOMIS READ-ONLY) TAB (BILLING STAFF, HEAD & ADMIN) */}
                         {canViewMayGoHome && (
                             <button
                                 type="button"
                                 onClick={() => setActiveTab('may_go_home')}
-                                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all border ${
+                                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-colors border ${
                                     activeTab === 'may_go_home'
                                         ? 'bg-teal-50 text-teal-900 border-teal-200 shadow-sm'
                                         : 'text-slate-600 hover:bg-slate-50 border-transparent'
@@ -642,10 +647,7 @@ export default function Billing({
                                     <span className={`p-1.5 rounded-lg ${activeTab === 'may_go_home' ? 'bg-teal-600 text-white' : 'bg-slate-100 text-slate-500'}`}>
                                         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"></path></svg>
                                     </span>
-                                    <div className="text-left">
-                                        <span className="block font-bold">May Go Home</span>
-                                        <span className={`text-[11px] font-normal ${activeTab === 'may_go_home' ? 'text-teal-800/80' : 'text-slate-500'}`}>iHOMIS &amp; PhilHealth</span>
-                                    </div>
+                                    <span>May Go Home</span>
                                 </div>
                                 {mghLiveCount > 0 && (
                                     <span className={`text-[11px] px-2 py-0.5 rounded-full font-mono tabular-nums font-bold ${
@@ -657,41 +659,6 @@ export default function Billing({
                             </button>
                         )}
                     </nav>
-
-                    {/* Quick Hospital Turnaround Widget in Sidebar */}
-                    <div className="mt-8 pt-4 border-t border-slate-100 bg-slate-50/70 p-3.5 rounded-xl border border-slate-200/80">
-                        <div className="flex items-center justify-between mb-2">
-                            <span className="text-[11px] font-extrabold text-slate-500 uppercase tracking-wider">Hospital Clearance</span>
-                            <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-black bg-teal-100 text-teal-800">
-                                30D AVG
-                            </span>
-                        </div>
-                        <div className="text-2xl font-black text-slate-800 tracking-tight">
-                            {hospitalStats.overall_avg_formatted || '5m'}
-                        </div>
-                        <p className="text-[11px] text-slate-500 font-medium mt-0.5">Average time to clear routed patients across all stations.</p>
-                        
-                        <div className="mt-3 space-y-1.5 pt-2 border-t border-slate-200/60 text-[11px]">
-                            {hospitalStats.fastest_dept && (
-                                <div className="flex items-center justify-between">
-                                    <span className="text-slate-500 flex items-center">
-                                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1.5"></span>
-                                        Fastest:
-                                    </span>
-                                    <span className="font-bold text-slate-700">{hospitalStats.fastest_dept.name} ({hospitalStats.fastest_dept.avg_formatted})</span>
-                                </div>
-                            )}
-                            {hospitalStats.slowest_dept && (
-                                <div className="flex items-center justify-between">
-                                    <span className="text-slate-500 flex items-center">
-                                        <span className="w-1.5 h-1.5 rounded-full bg-amber-500 mr-1.5"></span>
-                                        Latency:
-                                    </span>
-                                    <span className="font-bold text-slate-700">{hospitalStats.slowest_dept.name} ({hospitalStats.slowest_dept.avg_formatted})</span>
-                                </div>
-                            )}
-                        </div>
-                    </div>
                 </div>
 
                 {/* MAIN CONTENT AREA */}
@@ -783,7 +750,7 @@ export default function Billing({
                                         className="text-xs bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 px-2.5 py-1 rounded-lg font-bold inline-flex items-center gap-1.5 transition-colors"
                                     >
                                         <span>Cost Center: {selectedCostCenter}</span>
-                                        <span aria-hidden="true">✕</span>
+                                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M6 18L18 6M6 6l12 12"></path></svg>
                                     </button>
                                 )}
                             </div>
@@ -797,11 +764,12 @@ export default function Billing({
                                             {/* Ward filter */}
                                             <div className="w-full sm:w-auto">
                                                 <select
+                                                    aria-label="Filter by originating ward"
                                                     value={selectedWard}
                                                     onChange={(e) => setSelectedWard(e.target.value)}
                                                     className="w-full sm:w-48 px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-700 focus:ring-2 focus:ring-amber-500 shadow-sm"
                                                 >
-                                                    <option value="all">🏥 All Originating Wards</option>
+                                                    <option value="all">All Originating Wards</option>
                                                     {wards.map((w, idx) => (
                                                         <option key={idx} value={w}>{w}</option>
                                                     ))}
@@ -811,11 +779,12 @@ export default function Billing({
                                             {/* Cost Center Station filter */}
                                             <div className="w-full sm:w-auto">
                                                 <select
+                                                    aria-label="Filter by cost center"
                                                     value={selectedCostCenter}
                                                     onChange={(e) => setSelectedCostCenter(e.target.value)}
                                                     className="w-full sm:w-48 px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-700 focus:ring-2 focus:ring-amber-500 shadow-sm"
                                                 >
-                                                    <option value="all">🏢 All Cost Centers</option>
+                                                    <option value="all">All Cost Centers</option>
                                                     {costCentersList.map((cc, idx) => (
                                                         <option key={idx} value={cc}>{cc}</option>
                                                     ))}
@@ -826,12 +795,13 @@ export default function Billing({
                                             {selectedCostCenter !== 'all' && (
                                                 <div className="w-full sm:w-auto">
                                                     <select
+                                                        aria-label="Filter cost center status"
                                                         value={selectedStatusFilter}
                                                         onChange={(e) => setSelectedStatusFilter(e.target.value)}
                                                         className="w-full sm:w-48 px-3 py-1.5 bg-white border border-amber-300 rounded-lg text-xs font-bold text-amber-800 focus:ring-2 focus:ring-amber-500 shadow-sm"
                                                     >
                                                         <option value="all">Show All for {selectedCostCenter}</option>
-                                                        <option value="waiting_selected">⏳ Only Waiting on {selectedCostCenter}</option>
+                                                        <option value="waiting_selected">Only Waiting on {selectedCostCenter}</option>
                                                     </select>
                                                 </div>
                                             )}
@@ -839,12 +809,13 @@ export default function Billing({
                                             {selectedCostCenter === 'all' && (
                                                 <div className="w-full sm:w-auto">
                                                     <select
+                                                        aria-label="Filter routing status"
                                                         value={selectedStatusFilter}
                                                         onChange={(e) => setSelectedStatusFilter(e.target.value)}
                                                         className="w-full sm:w-44 px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-700 focus:ring-2 focus:ring-amber-500 shadow-sm"
                                                     >
                                                         <option value="all">All Routing Statuses</option>
-                                                        <option value="almost_done">⚡ Almost Done (1 Left)</option>
+                                                        <option value="almost_done">Almost Done (1 Left)</option>
                                                     </select>
                                                 </div>
                                             )}
@@ -854,13 +825,15 @@ export default function Billing({
                                         <div className="w-full md:w-80 relative">
                                             <svg className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
                                             <input 
+                                                ref={routingSearchInputRef}
                                                 type="text" 
                                                 placeholder="Search routed patient, hospital #, enc..." 
+                                                aria-label="Search routed patient, hospital number, or encounter"
                                                 value={routingSearch}
                                                 onChange={(e) => setRoutingSearch(e.target.value)}
                                                 className="w-full pl-9 pr-8 py-1.5 bg-white rounded-lg border-slate-300 shadow-sm focus:ring-2 focus:ring-amber-500 text-xs transition-all font-medium"
                                             />
-                                            {routingSearch && (
+                                            {routingSearch ? (
                                                 <button 
                                                     type="button"
                                                     aria-label="Clear routing search"
@@ -869,6 +842,10 @@ export default function Billing({
                                                 >
                                                     <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                                                 </button>
+                                            ) : (
+                                                <kbd className="hidden sm:inline-block absolute right-2.5 top-1.5 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-slate-400 bg-slate-100 border border-slate-200 rounded">
+                                                    /
+                                                </kbd>
                                             )}
                                         </div>
                                     </div>
@@ -978,7 +955,7 @@ export default function Billing({
                                                                     </div>
                                                                 )}
                                                                 {!patient.is_oecb && patient.is_for_procedure && patient.procedure_type && (
-                                                                    <div className="text-[11px] text-indigo-800 mt-0.5 truncate" title={patient.procedure_type}>
+                                                                    <div className="text-[11px] text-sky-800 mt-0.5 truncate" title={patient.procedure_type}>
                                                                         <span className="font-semibold">Procedure:</span> {patient.procedure_type}
                                                                     </div>
                                                                 )}
@@ -1057,17 +1034,10 @@ export default function Billing({
                                                                 id={`station-drawer-${patient.id}`}
                                                                 className="bg-slate-50 border-t border-slate-200 px-6 py-3.5"
                                                             >
-                                                                <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                                                                <div className="mb-2.5">
                                                                     <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
                                                                         Station Clearance &amp; Wait Timings ({patient.enccode})
                                                                     </span>
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => setInspectPatient(patient)}
-                                                                        className="text-xs font-bold text-teal-700 hover:text-teal-900 underline"
-                                                                    >
-                                                                        Open Full Timeline Modal
-                                                                    </button>
                                                                 </div>
                                                                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                                                                     {stations.map((st, idx) => {
@@ -1359,13 +1329,15 @@ export default function Billing({
                                     <div className="w-full md:w-80 relative">
                                         <svg className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
                                         <input 
+                                            ref={archiveSearchInputRef}
                                             type="text" 
                                             placeholder={activeTab === 'ready' ? "Search cleared queue..." : "Search entire archive (name or ID)..."} 
+                                            aria-label={activeTab === 'ready' ? "Search cleared queue" : "Search entire archive by name or ID"}
                                             value={searchTerm}
                                             onChange={(e) => setSearchTerm(e.target.value)}
                                             className="w-full pl-9 pr-8 py-2 rounded-lg border-slate-300 shadow-sm focus:ring-2 focus:ring-teal-500 focus:border-teal-500 text-sm transition-all"
                                         />
-                                        {searchTerm && (
+                                        {searchTerm ? (
                                             <button 
                                                 type="button"
                                                 onClick={() => setSearchTerm('')} 
@@ -1375,6 +1347,10 @@ export default function Billing({
                                             >
                                                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                                             </button>
+                                        ) : (
+                                            <kbd className="hidden sm:inline-block absolute right-2.5 top-2 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-slate-400 bg-slate-100 border border-slate-200 rounded">
+                                                /
+                                            </kbd>
                                         )}
                                     </div>
                                 </div>
@@ -1691,7 +1667,7 @@ export default function Billing({
                                     </div>
                                 )}
                                 {!activeInspectPatient.is_oecb && activeInspectPatient.is_for_procedure && (
-                                    <div className="mt-2 text-xs text-indigo-950 bg-indigo-50 border border-indigo-200 rounded-lg px-2.5 py-1.5">
+                                    <div className="mt-2 text-xs text-sky-950 bg-sky-50 border border-sky-200 rounded-lg px-2.5 py-1.5">
                                         <span className="font-bold uppercase tracking-wide mr-1.5">Non-OECB Procedure:</span>
                                         <span className="font-semibold">{activeInspectPatient.procedure_type || 'Unspecified'}</span>
                                     </div>
@@ -1781,7 +1757,7 @@ export default function Billing({
                                                                     ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                                                                     : 'bg-amber-50 text-amber-700 border border-amber-200'
                                                             }`}>
-                                                                {isCleared ? '✓ Cleared' : '⏳ Pending'}
+                                                                {isCleared ? 'Cleared' : 'Pending'}
                                                             </span>
                                                         </td>
                                                         <td className="p-3">
@@ -1801,7 +1777,7 @@ export default function Billing({
                                                             ) : st.is_24_7 === false && st.is_department_open === false ? (
                                                                 <div>
                                                                     <span className="font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 font-mono text-[11px]">
-                                                                        {st.next_open_label || 'Closed'} • SLA paused
+                                                                        {st.next_open_label || 'Closed'} | SLA paused
                                                                     </span>
                                                                     <div className="text-[11px] text-slate-500 mt-1 font-mono">
                                                                         Elapsed: {st.wall_waiting_formatted} ({st.hours_label})
@@ -1816,7 +1792,7 @@ export default function Billing({
                                                         <td className="p-3 text-slate-600 font-mono text-[11px]">
                                                             {st.cleared_at 
                                                                 ? new Date(st.cleared_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                                                                : '—'}
+                                                                : '-'}
                                                         </td>
                                                         <td className="p-3 pr-4 text-slate-600 font-medium">
                                                             {canClearThisCac ? (
@@ -1828,7 +1804,7 @@ export default function Billing({
                                                                     Clear CAC (Off-Hours)
                                                                 </button>
                                                             ) : (
-                                                                st.cleared_by || '—'
+                                                                st.cleared_by || '-'
                                                             )}
                                                         </td>
                                                     </tr>
@@ -1927,7 +1903,7 @@ export default function Billing({
                             {inspectCostCenter.pending_count > 0 && (
                                 <div>
                                     <h4 className="text-xs font-bold text-amber-800 uppercase tracking-wider mb-2 flex items-center space-x-1.5">
-                                        <span>⏳ Patients Currently Waiting for {inspectCostCenter.name}</span>
+                                        <span>Patients Currently Waiting for {inspectCostCenter.name}</span>
                                         <span className="bg-amber-100 text-amber-900 px-1.5 py-0.5 rounded-full font-mono text-[11px]">
                                             {inspectCostCenter.pending_count}
                                         </span>
@@ -2029,16 +2005,17 @@ export default function Billing({
                         {/* Modal Footer */}
                         <div className="p-4 px-6 bg-slate-50 border-t border-slate-200 flex justify-between items-center">
                             <button
+                                type="button"
                                 onClick={() => {
                                     setSelectedCostCenter(inspectCostCenter.name);
                                     setActiveTab('routing');
                                     setRoutingSubView('queue');
                                     setInspectCostCenter(null);
                                 }}
-                                className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold transition-colors shadow-sm flex items-center space-x-1"
+                                className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold transition-colors shadow-sm inline-flex items-center space-x-1.5"
                             >
                                 <span>Filter Routing Queue by {inspectCostCenter.name}</span>
-                                <span>→</span>
+                                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 7l5 5m0 0l-5 5m5-5H6"></path></svg>
                             </button>
 
                             <button
@@ -2076,9 +2053,9 @@ export default function Billing({
                         type="button"
                         aria-label="Dismiss notification"
                         onClick={() => setCacToast(null)}
-                        className="ml-4 text-white/80 hover:text-white"
+                        className="ml-4 text-white/80 hover:text-white p-0.5 rounded transition-colors"
                     >
-                        ✕
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M6 18L18 6M6 6l12 12"></path></svg>
                     </button>
                 </div>
             )}

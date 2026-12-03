@@ -35,6 +35,8 @@ export default function SupervisorDashboard({ transactions = [], wards = [] }) {
 
     const [toastState, setToastState] = useState(null); // { message, isError }
     const isFirstMount = useRef(true);
+    const searchInputRef = useRef(null);
+    const toastTimerRef = useRef(null);
 
     // Edit Patient Modal State
     const [editingPatient, setEditingPatient] = useState(null);
@@ -128,9 +130,27 @@ export default function SupervisorDashboard({ transactions = [], wards = [] }) {
     };
 
     const showToast = (message, isError = false) => {
+        if (toastTimerRef.current) {
+            clearTimeout(toastTimerRef.current);
+        }
         setToastState({ message, isError });
-        setTimeout(() => setToastState(null), isError ? 4500 : 3500);
+        toastTimerRef.current = setTimeout(() => setToastState(null), isError ? 4500 : 3500);
     };
+
+    useEffect(() => {
+        const handleSlashShortcut = (event) => {
+            if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
+            if (editingPatient || confirmState) return;
+            const target = event.target;
+            if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) {
+                return;
+            }
+            event.preventDefault();
+            searchInputRef.current?.focus();
+        };
+        window.addEventListener('keydown', handleSlashShortcut);
+        return () => window.removeEventListener('keydown', handleSlashShortcut);
+    }, [editingPatient, confirmState]);
 
     const handleCopyHospNo = (id, hospNo) => {
         if (!hospNo || !navigator.clipboard) return;
@@ -281,17 +301,16 @@ export default function SupervisorDashboard({ transactions = [], wards = [] }) {
         }, {
             preserveScroll: true,
             onSuccess: () => {
-                setIsSaving(false);
                 setConfirmState(null);
                 setEditingPatient(null);
                 showToast(`Patient clearance for ${patientForm.patient_name} updated.`);
             },
             onError: (errs) => {
-                setIsSaving(false);
                 setConfirmState(null);
                 setFormErrors(errs);
                 showToast('Could not save patient changes. Review the highlighted errors.', true);
             },
+            onFinish: () => setIsSaving(false),
         });
     };
 
@@ -496,6 +515,7 @@ export default function SupervisorDashboard({ transactions = [], wards = [] }) {
                                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
                             </span>
                             <input
+                                ref={searchInputRef}
                                 type="text"
                                 aria-label="Search patient, hospital number, encounter, or encoder"
                                 value={searchTerm}
@@ -503,7 +523,7 @@ export default function SupervisorDashboard({ transactions = [], wards = [] }) {
                                 placeholder="Search patient, hospital #, enc..."
                                 className="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
                             />
-                            {searchTerm && (
+                            {searchTerm ? (
                                 <button
                                     type="button"
                                     aria-label="Clear search"
@@ -512,6 +532,12 @@ export default function SupervisorDashboard({ transactions = [], wards = [] }) {
                                 >
                                     <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                                 </button>
+                            ) : (
+                                <span className="hidden sm:flex items-center absolute inset-y-0 right-2 pointer-events-none">
+                                    <kbd className="px-1.5 py-0.5 text-[10px] font-mono font-semibold text-slate-400 bg-white border border-slate-200 rounded">
+                                        /
+                                    </kbd>
+                                </span>
                             )}
                         </div>
                     </div>
@@ -580,12 +606,15 @@ export default function SupervisorDashboard({ transactions = [], wards = [] }) {
                                                             type="button"
                                                             onClick={() => handleCopyHospNo(tx.id, tx.hospital_number)}
                                                             title="Copy Hospital Number"
+                                                            aria-label={copiedId === tx.id ? `Copied ${tx.hospital_number}` : `Copy hospital number ${tx.hospital_number}`}
                                                             className="inline-flex items-center gap-1 font-mono tabular-nums text-slate-700 bg-slate-100 hover:bg-slate-200 px-2 py-0.5 rounded border border-slate-200 text-[11px] font-semibold transition-colors"
                                                         >
                                                             <span>{tx.hospital_number}</span>
-                                                            <span className="text-teal-700 font-sans font-bold">
-                                                                {copiedId === tx.id ? 'Copied' : ''}
-                                                            </span>
+                                                            {copiedId === tx.id ? (
+                                                                <span className="text-teal-700 font-sans font-bold">Copied</span>
+                                                            ) : (
+                                                                <svg className="w-3 h-3 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
+                                                            )}
                                                         </button>
                                                         <span className="font-mono text-slate-500 text-[11px] truncate max-w-[180px]" title={tx.enccode}>
                                                             {tx.enccode}
@@ -674,7 +703,7 @@ export default function SupervisorDashboard({ transactions = [], wards = [] }) {
                                                             ) : null}
                                                             {tx.requires_nicu ? (
                                                                 <span className="bg-sky-100 text-sky-900 text-[11px] font-bold px-1.5 py-0.5 rounded border border-sky-300">
-                                                                    Baby · NICU
+                                                                    Baby / NICU
                                                                 </span>
                                                             ) : null}
                                                         </div>
@@ -857,7 +886,7 @@ export default function SupervisorDashboard({ transactions = [], wards = [] }) {
                 wardOptions={wards}
                 isSaving={isSaving}
                 formErrors={formErrors}
-                onClose={() => setEditingPatient(null)}
+                onClose={() => { if (!isSaving) setEditingPatient(null); }}
                 onSubmit={handleSavePatient}
                 badgeLabel="Supervisor Edit"
                 zIndexClass="z-[200]"
@@ -867,7 +896,7 @@ export default function SupervisorDashboard({ transactions = [], wards = [] }) {
 
             <ConfirmDialog
                 show={Boolean(confirmState)}
-                onClose={() => setConfirmState(null)}
+                onClose={() => { if (!isSaving && !isConfirmRunning) setConfirmState(null); }}
                 onConfirm={confirmState?.onConfirm}
                 title={confirmState?.title || 'Confirm Action'}
                 message={confirmState?.message || ''}

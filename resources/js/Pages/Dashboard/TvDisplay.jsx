@@ -85,17 +85,17 @@ export default function TvDisplay({ patients = [], totalReadyCount = null }) {
                     </div>
                     <div>
                         <h1 className="text-3xl md:text-5xl font-bold tracking-tight text-white">
-                            ER Billing Queue — Please Proceed to Billing
+                            ER Billing Queue
                         </h1>
                         <p className="text-base md:text-xl text-teal-300 font-semibold mt-1">
-                            Emergency Room Discharge &amp; Clearance Notice
+                            Emergency Room Clearance | Please Proceed to Billing
                         </p>
                     </div>
                 </div>
 
                 <div
                     aria-label="Current Philippine time"
-                    className="text-3xl md:text-4xl font-mono text-teal-300 font-bold tracking-widest bg-slate-800 px-6 py-3 rounded-xl border border-slate-700 shadow-inner self-start lg:self-auto shrink-0"
+                    className="text-3xl md:text-4xl font-mono tabular-nums text-teal-300 font-bold tracking-widest bg-slate-800 px-6 py-3 rounded-xl border border-slate-700 shadow-inner self-start lg:self-auto shrink-0"
                 >
                     {currentTime.toLocaleTimeString('en-US', { timeZone: 'Asia/Manila' })}
                 </div>
