@@ -628,7 +628,7 @@ export default function HeadBillingMayGoHomePanel({ onActiveCountChange }) {
                                                 {row.ward}
                                             </div>
                                             <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">
-                                                {[row.room_bed, row.service_type].filter(Boolean).join(' · ') || '—'}
+                                                {[row.room_bed, row.service_type].filter(Boolean).join(' | ') || '-'}
                                             </div>
                                         </td>
                                         <td className="px-3.5 py-3.5 align-top">

@@ -30,7 +30,7 @@ export default function PrintCostCenterReport({
 
     return (
         <div className="min-h-screen bg-slate-200 print:bg-white py-6 print:py-0 px-4 print:px-0 text-slate-900 font-sans">
-            <Head title={`${department} — Daily Completed Clearance Report`} />
+            <Head title={`${department} | Daily Completed Clearance Report`} />
 
             <style dangerouslySetInnerHTML={{ __html: `
                 @media print {
@@ -115,13 +115,13 @@ export default function PrintCostCenterReport({
 
                     <div className="text-center flex-1 px-4">
                         <p className="text-[11px] uppercase tracking-wider text-slate-600 font-semibold">
-                            Republic of the Philippines • Province of Capiz
+                            Republic of the Philippines | Province of Capiz
                         </p>
                         <h1 className="text-base font-extrabold uppercase tracking-tight text-slate-900">
                             Roxas Memorial Provincial Hospital
                         </h1>
                         <p className="text-xs font-bold uppercase text-teal-800 mt-0.5">
-                            {department} — Daily Completed Clearance History Report
+                            {department} | Daily Completed Clearance History Report
                         </p>
                     </div>
 

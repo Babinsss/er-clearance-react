@@ -668,7 +668,7 @@ export default function PromissoryMasterlist({ initialPatientName = '', onOpenRe
                                             {/* Date */}
                                             <td className="p-3 text-slate-600 whitespace-nowrap">
                                                 <div className="font-bold text-slate-800">
-                                                    {note.entry_date ? new Date(note.entry_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'}
+                                                    {note.entry_date ? new Date(note.entry_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '-'}
                                                 </div>
                                                 {note.is_absconded && (
                                                     <span className="mt-0.5 inline-block bg-rose-100 text-rose-800 text-[11px] font-black px-1.5 py-0.5 rounded border border-rose-300">
@@ -764,18 +764,19 @@ export default function PromissoryMasterlist({ initialPatientName = '', onOpenRe
                                             {/* Guarantor / Remarks */}
                                             <td className="p-3">
                                                 {note.guarantor_name && (
-                                                    <div className="font-bold text-indigo-700 text-[11px]">
-                                                        👤 {note.guarantor_name}
+                                                    <div className="font-bold text-sky-700 text-[11px]">
+                                                        {note.guarantor_name}
                                                     </div>
                                                 )}
                                                 <div className="text-[11px] text-slate-600 truncate max-w-xs" title={note.remarks}>
-                                                    {note.remarks || '—'}
+                                                    {note.remarks || '-'}
                                                 </div>
                                             </td>
 
                                             {/* Action Button */}
                                             <td className="p-3 text-center">
                                                 <button
+                                                    type="button"
                                                     onClick={() => handleOpenEdit(note)}
                                                     className="px-2.5 py-1 text-xs font-bold rounded-lg border border-slate-300 text-slate-700 bg-white hover:bg-slate-50 hover:border-slate-400 transition-colors shadow-sm"
                                                 >
@@ -939,7 +940,7 @@ export default function PromissoryMasterlist({ initialPatientName = '', onOpenRe
                                             <span>Non-NBB</span>
                                         </label>
                                         <label className="flex items-center space-x-1.5 cursor-pointer">
-                                            <input type="checkbox" checked={form.is_vawc_er} onChange={e => setForm({...form, is_vawc_er: e.target.checked})} className="rounded text-indigo-600 focus:ring-indigo-500" />
+                                            <input type="checkbox" checked={form.is_vawc_er} onChange={e => setForm({...form, is_vawc_er: e.target.checked})} className="rounded text-sky-600 focus:ring-sky-500" />
                                             <span>VAWC/ER</span>
                                         </label>
                                     </div>

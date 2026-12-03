@@ -53,9 +53,9 @@ const CATEGORY_THEME = {
         badge: 'bg-slate-100 text-slate-800 border-slate-300',
     },
     for_procedure: {
-        bar: 'bg-indigo-600',
-        dot: 'bg-indigo-600',
-        badge: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+        bar: 'bg-sky-600',
+        dot: 'bg-sky-600',
+        badge: 'bg-sky-50 text-sky-800 border-sky-200',
     },
 };
 
@@ -389,7 +389,7 @@ export default function BillingReportsPanel({ liveSyncTick = 0 }) {
                         </div>
                         {row.is_for_procedure && row.procedure_type && (
                             <div className="mt-1">
-                                <span className="inline-block px-1.5 py-0.5 rounded bg-indigo-100/70 text-indigo-900 border border-indigo-200 text-[11px] font-semibold leading-tight">
+                                <span className="inline-block px-1.5 py-0.5 rounded bg-sky-100/70 text-sky-900 border border-sky-200 text-[11px] font-semibold leading-tight">
                                     {row.procedure_type}
                                 </span>
                             </div>
@@ -479,7 +479,7 @@ export default function BillingReportsPanel({ liveSyncTick = 0 }) {
                                 ))}
                             </div>
                         ) : (
-                            <span className="text-xs text-slate-400">—</span>
+                            <span className="text-xs text-slate-400">-</span>
                         )}
                     </td>
                 </tr>
@@ -628,9 +628,9 @@ export default function BillingReportsPanel({ liveSyncTick = 0 }) {
                                 type="button"
                                 onClick={() => setFilters((prev) => ({ ...prev, search: '' }))}
                                 aria-label="Clear search query"
-                                className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-700 text-xs font-bold"
+                                className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-700 p-0.5 rounded-full"
                             >
-                                ✕
+                                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M6 18L18 6M6 6l12 12"></path></svg>
                             </button>
                         )}
                     </div>

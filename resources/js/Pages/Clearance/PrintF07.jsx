@@ -94,11 +94,11 @@ export default function PrintF07({ transaction = {}, logs = [] }) {
             `}} />
 
             <div className="no-print fixed top-4 right-4 z-50 flex space-x-2">
-                <button onClick={() => window.close()} className="bg-white hover:bg-slate-100 text-slate-800 font-sans font-bold py-2 px-4 rounded-lg shadow-sm border border-slate-300 transition-colors">
+                <button type="button" onClick={() => window.close()} className="bg-white hover:bg-slate-100 text-slate-800 font-sans font-bold py-2 px-4 rounded-lg shadow-sm border border-slate-300 transition-colors">
                     Close Tab
                 </button>
-                <button onClick={() => { window.focus(); window.print(); }} className="bg-teal-700 hover:bg-teal-800 text-white font-sans font-bold py-2 px-6 rounded-lg shadow-md flex items-center space-x-2 border border-teal-800 transition-colors">
-                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"></path></svg>
+                <button type="button" onClick={() => { window.focus(); window.print(); }} className="bg-teal-700 hover:bg-teal-800 text-white font-sans font-bold py-2 px-6 rounded-lg shadow-md flex items-center space-x-2 border border-teal-800 transition-colors">
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"></path></svg>
                     <span>Print Form F07 (Landscape)</span>
                 </button>
             </div>
@@ -192,13 +192,13 @@ export default function PrintF07({ transaction = {}, logs = [] }) {
                         )}
 
                         <div className="flex items-end mb-3 gap-4">
-                            <div className="flex flex-1 items-end">
+                            <div className="flex flex-1 min-w-0 items-end">
                                 <span className="mr-2 whitespace-nowrap text-[12px]">Name of Patient:</span>
-                                <span className="border-b border-black flex-grow font-bold uppercase text-[13px] px-2">{transaction?.patient_name}</span>
+                                <span className="border-b border-black flex-grow font-bold uppercase text-[13px] px-2 break-words">{transaction?.patient_name}</span>
                             </div>
                             <div className="flex w-[35%] items-end">
                                 <span className="mr-2 whitespace-nowrap text-[12px]">Hospital No:</span>
-                                <span className="border-b border-black flex-grow font-bold text-center uppercase text-[13px]">{transaction?.hospital_number || 'N/A'}</span>
+                                <span className="border-b border-black flex-grow font-bold text-center uppercase text-[13px] tabular-nums">{transaction?.hospital_number || 'N/A'}</span>
                             </div>
                         </div>
                         
@@ -260,7 +260,7 @@ export default function PrintF07({ transaction = {}, logs = [] }) {
                         
                         <table className="w-full border-t border-black text-center border-collapse">
                             <thead>
-                                <tr className="border-b border-black text-[12px] bg-gray-50 print:bg-white">
+                                <tr className="border-b border-black text-[12px] bg-slate-50 print:bg-white">
                                     <th className="border-r border-black font-bold py-1.5 w-[36%] text-left pl-2">Department</th>
                                     <th className="border-r border-black font-bold py-1.5 w-[32%]">Printed Name</th>
                                     <th className="border-r border-black font-bold py-1.5 w-[16%]">Time Received</th>
@@ -277,8 +277,8 @@ export default function PrintF07({ transaction = {}, logs = [] }) {
                                             {sig ? (
                                                 <>
                                                     <td className="border-r border-black font-sans font-bold text-[11px] uppercase tracking-wide">{sig.name}</td>
-                                                    <td className="border-r border-black font-sans font-semibold text-[11px]">{timeReceived}</td>
-                                                    <td className="font-sans font-semibold text-[11px]">{sig.time}</td>
+                                                    <td className="border-r border-black font-sans font-semibold text-[11px] tabular-nums">{timeReceived}</td>
+                                                    <td className="font-sans font-semibold text-[11px] tabular-nums">{sig.time}</td>
                                                 </>
                                             ) : (
                                                 <>

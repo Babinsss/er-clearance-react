@@ -38,8 +38,14 @@ export default function Login({ status, canResetPassword }) {
                             <img 
                                 src="/images/capiz.jpg" 
                                 alt="Province of Capiz Logo" 
+                                decoding="async"
                                 className="w-full h-full object-contain p-1.5"
-                                onError={(e) => { e.target.style.display='none'; e.target.nextElementSibling.style.display='block'; }}
+                                onError={(e) => {
+                                    e.currentTarget.style.display = 'none';
+                                    if (e.currentTarget.nextElementSibling) {
+                                        e.currentTarget.nextElementSibling.style.display = 'block';
+                                    }
+                                }}
                             />
                             <span className="hidden text-slate-900 text-xs font-bold text-center">CAPIZ<br/>LOGO</span>
                         </div>
@@ -48,8 +54,14 @@ export default function Login({ status, canResetPassword }) {
                             <img 
                                 src="/images/rmph.jpg" 
                                 alt="RMPH Logo" 
+                                decoding="async"
                                 className="w-full h-full object-contain p-1.5"
-                                onError={(e) => { e.target.style.display='none'; e.target.nextElementSibling.style.display='block'; }}
+                                onError={(e) => {
+                                    e.currentTarget.style.display = 'none';
+                                    if (e.currentTarget.nextElementSibling) {
+                                        e.currentTarget.nextElementSibling.style.display = 'block';
+                                    }
+                                }}
                             />
                             <span className="hidden text-rose-600 text-xs font-bold text-center">RMPH<br/>LOGO</span>
                         </div>
@@ -89,13 +101,17 @@ export default function Login({ status, canResetPassword }) {
             </div>
 
             {/* RIGHT SIDE (Login Form) */}
-            <div className="w-full md:w-[55%] bg-white flex flex-col justify-center items-center p-8 md:p-16 relative">
+            <div className="w-full md:w-[55%] bg-white flex flex-col justify-center items-center p-8 md:p-16">
                 
                 <div className="w-full max-w-md">
                     <h2 className="text-3xl font-bold text-slate-900 mb-2 tracking-tight">Welcome back</h2>
-                    <p className="text-slate-500 mb-8 font-medium">Please enter your credentials to access the portal.</p>
+                    <p className="text-slate-500 mb-8 font-medium">Enter your credentials to access the portal.</p>
 
-                    {status && <div className="mb-4 font-medium text-sm text-green-600">{status}</div>}
+                    {status && (
+                        <div role="status" className="mb-5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm font-medium text-emerald-800">
+                            {status}
+                        </div>
+                    )}
 
                     <form onSubmit={submit} className="space-y-5">
                         
@@ -105,7 +121,7 @@ export default function Login({ status, canResetPassword }) {
                             </label>
                             <div className="relative">
                                 <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                                    <svg className="h-5 w-5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path></svg>
+                                    <svg className="h-5 w-5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path></svg>
                                 </div>
                                 <input
                                     id="email"
@@ -115,6 +131,7 @@ export default function Login({ status, canResetPassword }) {
                                     className="block w-full pl-10 pr-3 py-3 border border-slate-200 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500 sm:text-sm font-medium transition-colors"
                                     autoComplete="username"
                                     autoFocus
+                                    required
                                     onChange={(e) => setData('email', e.target.value)}
                                 />
                             </div>
@@ -127,7 +144,7 @@ export default function Login({ status, canResetPassword }) {
                                     Password
                                 </label>
                                 {canResetPassword && (
-                                    <Link href={route('password.request')} className="text-xs font-bold text-teal-600 hover:text-teal-800 transition-colors">
+                                    <Link href={route('password.request')} className="text-xs font-bold text-teal-700 hover:text-teal-900 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 transition-colors">
                                         Forgot password?
                                     </Link>
                                 )}
@@ -135,7 +152,7 @@ export default function Login({ status, canResetPassword }) {
                             
                             <div className="relative">
                                 <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                                    <svg className="h-5 w-5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg>
+                                    <svg className="h-5 w-5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg>
                                 </div>
                                 <input
                                     id="password"
@@ -144,6 +161,7 @@ export default function Login({ status, canResetPassword }) {
                                     value={data.password}
                                     className="block w-full pl-10 pr-3 py-3 border border-slate-200 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500 sm:text-sm font-medium transition-colors"
                                     autoComplete="current-password"
+                                    required
                                     onChange={(e) => setData('password', e.target.value)}
                                 />
                             </div>
@@ -168,23 +186,23 @@ export default function Login({ status, canResetPassword }) {
                                 disabled={processing}
                                 className={`w-full flex justify-center items-center py-3.5 px-4 border border-transparent rounded-lg shadow-sm text-sm font-bold text-white bg-[#0f172a] hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-900 transition-colors ${processing ? 'opacity-75 cursor-not-allowed' : ''}`}
                             >
-                                Secure Login
-                                <svg className="ml-2 w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
+                                <span>{processing ? 'Signing in...' : 'Secure Login'}</span>
+                                <svg className="ml-2 w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
                             </button>
                         </div>
                         
                         <div className="text-center mt-6">
                             <p className="text-sm text-slate-500 font-medium">
-                                Don't have an account? <Link href={route('register')} className="font-bold text-teal-600 hover:text-teal-800">Register here</Link>
+                                Don&apos;t have an account? <Link href={route('register')} className="font-bold text-teal-700 hover:text-teal-900 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500">Register here</Link>
                             </p>
                         </div>
                     </form>
-                </div>
 
-                <div className="absolute bottom-6 w-full text-center">
-                    <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">
-                        System Managed by ICT Section
-                    </p>
+                    <div className="mt-10 pt-6 border-t border-slate-100 text-center">
+                        <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">
+                            System Managed by ICT Section
+                        </p>
+                    </div>
                 </div>
             </div>
         </div>

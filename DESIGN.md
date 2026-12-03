@@ -55,6 +55,12 @@ typography:
     fontWeight: 700
     lineHeight: 1.3
     letterSpacing: "0.05em"
+  micro:
+    fontFamily: "Figtree, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "0.6875rem"
+    fontWeight: 700
+    lineHeight: 1.3
+    letterSpacing: "0.04em"
   mono:
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
     fontSize: "0.75rem"
@@ -170,7 +176,8 @@ The palette anchors operational workspaces on crisp white cards over cool slate 
 - **Headline** (`700` Bold, `1.25rem` / `20px`, line-height `1.3`, tracking `-0.015em`): Station titles (`Emergency Room`, `Pharmacy`), section headers, and modal titles (`1.125rem`–`1.25rem`).
 - **Title** (`700` Bold, `1rem` / `16px`, line-height `1.4`): Patient names on queue cards and card subheaders.
 - **Body** (`500` Medium, `0.875rem` / `14px`, line-height `1.5`): Form inputs, remarks, modal descriptions, and table cell values.
-- **Label** (`700` Bold, `0.75rem` / `12px`, line-height `1.3`, tracking `0.05em`, uppercase): Form field labels, table column headers, and status pills (`11px`–`12px` minimum for legible zoom).
+- **Label** (`700` Bold, `0.75rem` / `12px`, line-height `1.3`, tracking `0.05em`, uppercase): Form field labels, table column headers, and standard badges.
+- **Dense Micro-Label** (`700` Bold, `0.6875rem` / `11px`, line-height `1.3`, tracking `0.04em`): Multi-column table headers, compact station tiles, and queue metadata badges.
 - **Mono** (`600` SemiBold, `0.75rem` / `12px`, line-height `1.4`): `enccode`, `hospital_number`, timestamps (`Asia/Manila`), and financial/duration values (`tabular-nums`).
 
 **The Monospace Identifier Rule.** Encounter codes (`enccode`), hospital numbers, and duration/financial readouts always render in monospace or `tabular-nums` so columns align vertically and digits (`0`/`O`, `1`/`l`) never misread.

@@ -122,16 +122,16 @@ export default function PrintRoutedReport({
                             </td>
                             <td className="border border-slate-300 px-2 py-1.5 tabular-nums">
                                 <span className="block whitespace-nowrap font-semibold">
-                                    {row.cleared_at_formatted || '—'} ({row.routing_turnaround_formatted || '—'})
+                                    {row.cleared_at_formatted || '-'} ({row.routing_turnaround_formatted || '-'})
                                 </span>
                                 {ccSummary && (
                                     <span className="block text-[9.5px] text-slate-600 leading-snug mt-0.5">{ccSummary}</span>
                                 )}
                             </td>
                             <td className="border border-slate-300 px-2 py-1.5 tabular-nums">
-                                <span className="block whitespace-nowrap font-semibold">{row.billing_printed_at_formatted || '—'}</span>
+                                <span className="block whitespace-nowrap font-semibold">{row.billing_printed_at_formatted || '-'}</span>
                                 <span className="block text-[10px] text-slate-600">
-                                    {row.billing_printed_by || '—'} · Print: {row.billing_print_turnaround_formatted || '—'} · Total: {row.total_turnaround_formatted || '—'}
+                                    {row.billing_printed_by || '-'} | Print: {row.billing_print_turnaround_formatted || '-'} | Total: {row.total_turnaround_formatted || '-'}
                                 </span>
                             </td>
                         </tr>
@@ -221,7 +221,12 @@ export default function PrintRoutedReport({
                                 src="/images/capiz.jpg"
                                 alt="Province of Capiz Seal"
                                 className="w-full h-full object-contain"
-                                onError={(e) => { e.target.style.display = 'none'; e.target.nextElementSibling.style.display = 'inline-block'; }}
+                                onError={(e) => {
+                                    e.currentTarget.style.display = 'none';
+                                    if (e.currentTarget.nextElementSibling) {
+                                        e.currentTarget.nextElementSibling.style.display = 'inline-block';
+                                    }
+                                }}
                             />
                             <span className="hidden text-[11px] font-bold text-slate-700 text-center">CAPIZ</span>
                         </div>
@@ -230,7 +235,12 @@ export default function PrintRoutedReport({
                                 src="/images/rmph.jpg"
                                 alt="RMPH Seal"
                                 className="w-full h-full object-contain"
-                                onError={(e) => { e.target.style.display = 'none'; e.target.nextElementSibling.style.display = 'inline-block'; }}
+                                onError={(e) => {
+                                    e.currentTarget.style.display = 'none';
+                                    if (e.currentTarget.nextElementSibling) {
+                                        e.currentTarget.nextElementSibling.style.display = 'inline-block';
+                                    }
+                                }}
                             />
                             <span className="hidden text-[11px] font-bold text-rose-700 text-center">RMPH</span>
                         </div>
@@ -238,13 +248,13 @@ export default function PrintRoutedReport({
 
                     <div className="text-center flex-1 px-4">
                         <p className="text-[11px] uppercase tracking-wider text-slate-600 font-semibold">
-                            Republic of the Philippines • Province of Capiz
+                            Republic of the Philippines | Province of Capiz
                         </p>
                         <h1 className="text-base font-extrabold uppercase tracking-tight text-slate-900">
                             Roxas Memorial Provincial Hospital
                         </h1>
                         <p className="text-xs font-bold uppercase text-teal-800 mt-0.5">
-                            {isQmoUser ? 'Quality Management Office' : 'Billing & Claims Section'} — Routed Patients &amp; Turnaround Report
+                            {isQmoUser ? 'Quality Management Office' : 'Billing & Claims Section'} | Routed Patients &amp; Turnaround Report
                         </p>
                     </div>
 

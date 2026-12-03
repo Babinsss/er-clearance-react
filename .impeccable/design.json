@@ -47,6 +47,7 @@
       "title": { "displayName": "Title", "purpose": "Patient names and queue card subheaders." },
       "body": { "displayName": "Body", "purpose": "Form inputs, remarks, and operational table rows." },
       "label": { "displayName": "Label", "purpose": "Uppercase field labels, table headers, and status pills." },
+      "micro": { "displayName": "Dense Micro-Label", "purpose": "Compact table column headers, station tiles, and queue metadata pills." },
       "mono": { "displayName": "Identifier Mono", "purpose": "Encounter codes, hospital numbers, timestamps, and durations." }
     },
     "shadows": [

@@ -699,7 +699,7 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
                                                         {g.saa_number}
                                                     </span>
                                                 ) : (
-                                                    <span className="text-slate-400">—</span>
+                                                    <span className="text-slate-400">-</span>
                                                 )}
                                             </td>
                                             <td className="py-2 px-3 text-right font-mono font-bold text-slate-800">
@@ -714,7 +714,7 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
                                                         {fmt(g.remaining_balance)}
                                                     </span>
                                                 ) : (
-                                                    <span className="text-slate-400 font-normal">—</span>
+                                                    <span className="text-slate-400 font-normal">-</span>
                                                 )}
                                             </td>
                                             <td className="py-2 px-3 text-center">
@@ -801,7 +801,7 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
                             >
                                 {(data?.saa_grantors || []).map(g => (
                                     <option key={g.id} value={g.id}>
-                                        [{g.code}] {g.proponent} {g.saa_number ? `• SAA #${g.saa_number}` : ''} {g.allocated_budget > 0 ? `(Budget: ${fmt(g.allocated_budget)})` : ''} — {fmtNum(g.patients_assisted)} Patients
+                                        [{g.code}] {g.proponent} {g.saa_number ? `| SAA #${g.saa_number}` : ''} {g.allocated_budget > 0 ? `(Budget: ${fmt(g.allocated_budget)})` : ''} - {fmtNum(g.patients_assisted)} Patients
                                     </option>
                                 ))}
                             </select>
@@ -885,11 +885,11 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
                                         </span>
                                         {ledgerData.grantor.saa_number && (
                                             <span className="px-2.5 py-0.5 bg-blue-500/30 text-blue-200 border border-blue-400/40 rounded-lg text-xs font-mono font-bold print:text-black">
-                                                🏷️ SAA NO: {ledgerData.grantor.saa_number}
+                                                SAA NO: {ledgerData.grantor.saa_number}
                                             </span>
                                         )}
                                         <span className="px-2.5 py-0.5 bg-amber-400/20 text-amber-200 border border-amber-300/30 rounded-lg text-xs font-mono font-bold print:text-black">
-                                            📅 Active Year: {filterYear !== 'All' ? filterYear : 'All Recorded Years'}
+                                            Active Year: {filterYear !== 'All' ? filterYear : 'All Recorded Years'}
                                         </span>
                                     </div>
                                     <h3 className="text-xl font-black mt-1 text-white print:text-black">
@@ -930,10 +930,10 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
                     <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm print:hidden">
                         <div className="flex items-center justify-between mb-2">
                             <span className="text-[11px] font-black uppercase text-slate-700 tracking-wider flex items-center space-x-1.5">
-                                <span>📅 Monthly Assistance Breakdown — Year: {filterYear !== 'All' ? filterYear : 'All Recorded Years'}</span>
+                                <span>Monthly Assistance Breakdown | Year: {filterYear !== 'All' ? filterYear : 'All Recorded Years'}</span>
                             </span>
                             <span className="text-[11px] text-slate-500">
-                                {filterYear !== 'All' ? `Displaying data for Year ${filterYear}` : 'Displaying aggregated data across all years'} • Click any month to filter
+                                {filterYear !== 'All' ? `Displaying data for Year ${filterYear}` : 'Displaying aggregated data across all years'} | Click any month to filter
                             </span>
                         </div>
                         <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-13 gap-1.5">
@@ -996,7 +996,7 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
                                 </div>
                                 <div>
                                     <span className="text-slate-500">Total F/A: </span>
-                                    <span className="font-bold text-indigo-700">{fmt(ledgerData.totals.total_fa)}</span>
+                                    <span className="font-bold text-sky-700">{fmt(ledgerData.totals.total_fa)}</span>
                                 </div>
                                 <div>
                                     <span className="text-slate-500">Remaining Bal: </span>
@@ -1057,11 +1057,11 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
                                             <td className="py-2 px-3 text-right font-mono font-bold text-slate-800">
                                                 {fmt(p.hospital_bill_balance)}
                                             </td>
-                                            <td className="py-2 px-3 text-right font-mono font-bold text-indigo-700 bg-indigo-50/30">
+                                            <td className="py-2 px-3 text-right font-mono font-bold text-sky-700 bg-sky-50/30">
                                                 {fmt(p.fa_amount)}
                                             </td>
                                             <td className="py-2 px-3 text-right font-mono text-emerald-700">
-                                                {p.cash_paid > 0 ? fmt(p.cash_paid) : '—'}
+                                                {p.cash_paid > 0 ? fmt(p.cash_paid) : '-'}
                                             </td>
                                             <td className="py-2 px-3 text-right font-mono font-bold">
                                                 {p.remaining_balance > 0 ? (
@@ -1071,7 +1071,7 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
                                                 )}
                                             </td>
                                             <td className="py-2 px-3 text-slate-600 text-[11px] max-w-xs truncate" title={p.address}>
-                                                {p.address || '—'}
+                                                {p.address || '-'}
                                             </td>
                                             <td className="py-2 px-3 text-slate-500 text-[11px]">
                                                 <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200">
@@ -1079,7 +1079,7 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
                                                 </span>
                                             </td>
                                             <td className="py-2 px-3 text-slate-500 text-[11px] max-w-xs truncate" title={p.remarks}>
-                                                {p.remarks || '—'}
+                                                {p.remarks || '-'}
                                             </td>
                                         </tr>
                                     ))
@@ -1096,7 +1096,7 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
                                         <td className="py-2.5 px-3 text-right font-mono text-slate-900">
                                             {fmt(ledgerData.totals.total_bill)}
                                         </td>
-                                        <td className="py-2.5 px-3 text-right font-mono text-indigo-900">
+                                        <td className="py-2.5 px-3 text-right font-mono text-sky-900">
                                             {fmt(ledgerData.totals.total_fa)}
                                         </td>
                                         <td className="py-2.5 px-3 text-right font-mono text-emerald-900">
@@ -1330,7 +1330,7 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
                                 </div>
                                 <div className="flex justify-between text-slate-600">
                                     <span>F/A Disbursed:</span>
-                                    <span className="font-mono font-bold text-indigo-700">
+                                    <span className="font-mono font-bold text-sky-700">
                                         {fmt(nbbData?.program_stats?.nbb_fa ?? data?.nbb_stats?.nbb_fa ?? 0)}
                                     </span>
                                 </div>
@@ -1372,7 +1372,7 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
                                 </div>
                                 <div className="flex justify-between text-slate-600">
                                     <span>F/A Disbursed:</span>
-                                    <span className="font-mono font-bold text-indigo-700">
+                                    <span className="font-mono font-bold text-sky-700">
                                         {fmt(nbbData?.program_stats?.non_nbb_fa ?? data?.nbb_stats?.non_nbb_fa ?? 0)}
                                     </span>
                                 </div>
@@ -1392,16 +1392,16 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
                             aria-pressed={nbbProgram === 'vawc'}
                             className={`w-full text-left p-4 rounded-xl border cursor-pointer transition-all ${
                                 nbbProgram === 'vawc'
-                                    ? 'bg-indigo-50 border-indigo-500 shadow-md ring-2 ring-indigo-400/50'
-                                    : 'bg-indigo-50/50 hover:bg-indigo-50 border-indigo-200'
+                                    ? 'bg-sky-50 border-sky-500 shadow-md ring-2 ring-sky-400/50'
+                                    : 'bg-sky-50/50 hover:bg-sky-50 border-sky-200'
                             }`}
                         >
                             <div className="flex justify-between items-center">
-                                <span className="text-xs font-black uppercase text-indigo-800 flex items-center space-x-1.5">
+                                <span className="text-xs font-black uppercase text-sky-800 flex items-center space-x-1.5">
                                     <span>VAWC / Special ER</span>
-                                    {nbbProgram === 'vawc' && <span className="text-[11px] bg-indigo-600 text-white px-1.5 py-0.5 rounded font-bold">ACTIVE</span>}
+                                    {nbbProgram === 'vawc' && <span className="text-[11px] bg-sky-600 text-white px-1.5 py-0.5 rounded font-bold">ACTIVE</span>}
                                 </span>
-                                <span className="px-2 py-0.5 bg-indigo-200 text-indigo-900 rounded text-[11px] font-bold">
+                                <span className="px-2 py-0.5 bg-sky-200 text-sky-900 rounded text-[11px] font-bold">
                                     {fmtNum(nbbData?.program_stats?.vawc_count ?? data?.nbb_stats?.vawc_count ?? 0)} Patients
                                 </span>
                             </div>
@@ -1414,11 +1414,11 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
                                 </div>
                                 <div className="flex justify-between text-slate-600">
                                     <span>F/A Disbursed:</span>
-                                    <span className="font-mono font-bold text-indigo-700">
+                                    <span className="font-mono font-bold text-sky-700">
                                         {fmt(nbbData?.program_stats?.vawc_fa ?? data?.nbb_stats?.vawc_fa ?? 0)}
                                     </span>
                                 </div>
-                                <div className="flex justify-between text-slate-600 border-t border-indigo-200 pt-1 font-bold">
+                                <div className="flex justify-between text-slate-600 border-t border-sky-200 pt-1 font-bold">
                                     <span>Remaining Balance:</span>
                                     <span className="font-mono text-rose-700">
                                         {fmt(nbbData?.program_stats?.vawc_balance ?? data?.nbb_stats?.vawc_balance ?? 0)}
@@ -1432,10 +1432,10 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
                     <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm print:hidden">
                         <div className="flex items-center justify-between mb-2">
                             <span className="text-[11px] font-black uppercase text-slate-700 tracking-wider flex items-center space-x-1.5">
-                                <span>📅 Monthly Assistance Breakdown — Year: {nbbYear !== 'All' ? nbbYear : 'All Recorded Years'} ({nbbProgram === 'all' ? 'All Programs' : nbbProgram === 'nbb' ? 'NBB Accounts' : nbbProgram === 'non_nbb' ? 'Non-NBB Accounts' : 'VAWC/ER'})</span>
+                                <span>Monthly Assistance Breakdown | Year: {nbbYear !== 'All' ? nbbYear : 'All Recorded Years'} ({nbbProgram === 'all' ? 'All Programs' : nbbProgram === 'nbb' ? 'NBB Accounts' : nbbProgram === 'non_nbb' ? 'Non-NBB Accounts' : 'VAWC/ER'})</span>
                             </span>
                             <span className="text-[11px] text-slate-500">
-                                {nbbYear !== 'All' ? `Showing data for Year ${nbbYear}` : 'Showing all years'} • Click month to filter
+                                {nbbYear !== 'All' ? `Showing data for Year ${nbbYear}` : 'Showing all years'} | Click month to filter
                             </span>
                         </div>
                         <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-13 gap-1.5">
@@ -1505,7 +1505,7 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
                                 </div>
                                 <div>
                                     <span className="text-slate-500">Total F/A: </span>
-                                    <span className="font-bold text-indigo-700">{fmt(nbbData.totals.total_fa)}</span>
+                                    <span className="font-bold text-sky-700">{fmt(nbbData.totals.total_fa)}</span>
                                 </div>
                                 <div>
                                     <span className="text-slate-500">Remaining Bal: </span>
@@ -1574,7 +1574,7 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
                                                         Non-NBB
                                                     </span>
                                                 ) : p.is_vawc_er ? (
-                                                    <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
+                                                    <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-sky-100 text-sky-800 border border-sky-200">
                                                         VAWC/ER
                                                     </span>
                                                 ) : (
@@ -1586,7 +1586,7 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
                                             <td className="py-2 px-3 text-right font-mono font-bold text-slate-800">
                                                 {fmt(p.hospital_bill_balance)}
                                             </td>
-                                            <td className="py-2 px-3 text-right font-mono font-bold text-indigo-700 bg-indigo-50/20">
+                                            <td className="py-2 px-3 text-right font-mono font-bold text-sky-700 bg-sky-50/20">
                                                 {fmt(p.fa_amount)}
                                             </td>
                                             <td className="py-2 px-3 text-xs text-slate-700 max-w-[140px] truncate" title={p.fa_grantor}>
@@ -1594,7 +1594,7 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
                                                     <span className="px-1.5 py-0.5 bg-slate-100 text-slate-800 rounded font-semibold text-[11px]">
                                                         {p.fa_grantor}
                                                     </span>
-                                                ) : '—'}
+                                                ) : '-'}
                                             </td>
                                             <td className="py-2 px-3 text-right font-mono text-emerald-700">
                                                 {p.cash_paid > 0 ? (
@@ -1602,7 +1602,7 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
                                                         <span>{fmt(p.cash_paid)}</span>
                                                         {p.or_number && <span className="block text-[11px] text-slate-400 font-mono">OR:{p.or_number}</span>}
                                                     </div>
-                                                ) : '—'}
+                                                ) : '-'}
                                             </td>
                                             <td className="py-2 px-3 text-right font-mono font-bold">
                                                 {p.remaining_balance > 0 ? (
@@ -1612,7 +1612,7 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
                                                 )}
                                             </td>
                                             <td className="py-2 px-3 text-slate-600 text-[11px] max-w-xs truncate" title={p.address}>
-                                                {p.address || '—'}
+                                                {p.address || '-'}
                                             </td>
                                             <td className="py-2 px-3 text-slate-500 text-[11px]">
                                                 <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200">
@@ -1634,7 +1634,7 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
                                         <td className="py-2.5 px-3 text-right font-mono text-slate-900">
                                             {fmt(nbbData.totals.total_bill)}
                                         </td>
-                                        <td className="py-2.5 px-3 text-right font-mono text-indigo-900">
+                                        <td className="py-2.5 px-3 text-right font-mono text-sky-900">
                                             {fmt(nbbData.totals.total_fa)}
                                         </td>
                                         <td></td>
@@ -1747,7 +1747,7 @@ export default function CreditReportsModule({ onBackToMasterlist }) {
                                                 {fmt(d.remaining_balance)}
                                             </td>
                                             <td className="py-2 px-3 text-slate-600 font-semibold">
-                                                {d.guarantor_name || '—'}
+                                                {d.guarantor_name || '-'}
                                             </td>
                                             <td className="py-2 px-3 text-slate-500 italic">
                                                 {d.remarks || 'Outstanding balance beyond promissory due date'}
