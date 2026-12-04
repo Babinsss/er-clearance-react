@@ -229,6 +229,7 @@ class BillingController extends Controller
                         'status' => 'Cleared',
                         'cleared_at' => $matchedLog->created_at->toIso8601String(),
                         'cleared_by' => $matchedLog->user->name ?? 'Staff',
+                        'clearance_remark' => $matchedLog->remarks,
                         'duration_seconds' => $diffSec,
                         'duration_minutes' => $diffMin,
                         'duration_formatted' => self::formatDuration($diffSec),
@@ -504,6 +505,7 @@ class BillingController extends Controller
             'canGenerateReports' => $this->canAccessRoutedReports($request->user()),
             'canViewMayGoHome' => $this->canAccessMayGoHome($request->user()),
             'isBillingHead' => $this->isStrictBillingHead($request->user()),
+            'isBillingStaff' => $this->isBillingStaff($request->user()),
             'isQmoUser' => $isQmoUser,
             'canClearCacOffHours' => $this->isBillingStaff($request->user())
                 && !$operatingHours->isOpenAt('Credit and Collection', $now),
@@ -527,7 +529,7 @@ class BillingController extends Controller
         $operatingHours = new DepartmentOperatingHours();
         if ($operatingHours->isOpenAt('Credit and Collection')) {
             return back()->withErrors([
-                'credit_clearance' => 'Credit and Collection is currently open (Mon–Fri 8:00 AM – 5:00 PM). Only Credit and Collection staff can clear during office hours.',
+                'credit_clearance' => 'Credit and Collection is currently open (Mon–Fri 8:00 AM – 5:00 PM, excluding holidays). Only Credit and Collection staff can clear during office hours.',
             ]);
         }
 

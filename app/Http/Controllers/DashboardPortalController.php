@@ -117,6 +117,7 @@ class DashboardPortalController extends Controller
                 'diagnosis' => $txn->diagnosis,
                 'overall_status' => $txn->overall_status,
                 'cleared_by' => $log->user->name ?? 'Staff',
+                'clearance_remark' => $log->remarks,
                 'cleared_day' => $log->created_at->timezone('Asia/Manila')->toDateString(),
                 'cleared_date' => $log->created_at->toIso8601String(),
             ];

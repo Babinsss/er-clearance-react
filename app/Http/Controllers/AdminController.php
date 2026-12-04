@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Models\Department;
+use App\Models\Holiday;
 use App\Models\ClearanceLog;
 use App\Models\ClearanceTransaction;
 use App\Services\ClearanceTransactionManagementService;
@@ -38,6 +39,14 @@ class AdminController extends Controller
             ];
         });
         $departments = Department::orderBy('category')->orderBy('name')->get();
+        $holidays = Holiday::orderBy('holiday_date', 'asc')
+            ->get()
+            ->map(fn (Holiday $h) => [
+                'id' => $h->id,
+                'holiday_date' => $h->holiday_date?->format('Y-m-d'),
+                'name' => $h->name,
+                'created_by' => $h->created_by,
+            ]);
 
         $transactions = $this->transactionService->listTransactions(
             $request->input('search'),
@@ -48,6 +57,7 @@ class AdminController extends Controller
         return Inertia::render('Admin/Index', [
             'staff' => $staff,
             'departments' => $departments,
+            'holidays' => $holidays,
             'transactions' => $transactions,
         ]);
     }
@@ -142,6 +152,34 @@ class AdminController extends Controller
     {
         if ($request->user()->department !== 'ICT / Admin') abort(403);
         Department::findOrFail($id)->delete();
+        return back();
+    }
+
+    // --- HOLIDAY MANAGEMENT ---
+    public function storeHoliday(Request $request)
+    {
+        if ($request->user()->department !== 'ICT / Admin') abort(403);
+
+        $validated = $request->validate([
+            'holiday_date' => 'required|date_format:Y-m-d|unique:holidays,holiday_date',
+            'name' => 'required|string|max:255',
+        ], [
+            'holiday_date.unique' => 'A holiday is already configured for this date.',
+        ]);
+
+        Holiday::create([
+            'holiday_date' => $validated['holiday_date'],
+            'name' => trim($validated['name']),
+            'created_by' => $request->user()->name,
+        ]);
+
+        return back();
+    }
+
+    public function deleteHoliday(Request $request, $id)
+    {
+        if ($request->user()->department !== 'ICT / Admin') abort(403);
+        Holiday::findOrFail($id)->delete();
         return back();
     }
 

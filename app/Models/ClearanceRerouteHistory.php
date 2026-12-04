@@ -16,6 +16,7 @@ class ClearanceRerouteHistory extends Model
         'previous_routed_at',
         'previous_cleared_at',
         'previous_logs',
+        'previous_pending_remarks',
         'reroute_reason',
         'rerouted_by',
         'rerouted_by_user_id',
@@ -25,6 +26,7 @@ class ClearanceRerouteHistory extends Model
         'previous_routed_at' => 'datetime',
         'previous_cleared_at' => 'datetime',
         'previous_logs' => 'array',
+        'previous_pending_remarks' => 'array',
     ];
 
     public function transaction()

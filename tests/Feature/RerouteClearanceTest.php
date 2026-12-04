@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\ClearanceLog;
+use App\Models\ClearancePendingRemark;
 use App\Models\ClearanceRerouteHistory;
 use App\Models\ClearanceTransaction;
 use App\Models\Department;
@@ -154,5 +155,135 @@ class RerouteClearanceTest extends TestCase
         }
 
         $this->assertSame('Cleared', $tx->fresh()->overall_status);
+    }
+
+    public function test_clearance_preserves_delay_remarks_and_admitted_ward_can_reroute_stalled_routing_patient(): void
+    {
+        Department::create(['name' => 'Pharmacy', 'category' => 'Cost Center']);
+        Department::create(['name' => 'Laboratory', 'category' => 'Cost Center']);
+
+        $wardUser = User::factory()->create(['department' => 'Medical Ward', 'name' => 'Nurse Ana']);
+        $pharmaUser = User::factory()->create(['department' => 'Pharmacy', 'name' => 'Pharma Staff']);
+        $labUser = User::factory()->create(['department' => 'Laboratory', 'name' => 'Lab Staff']);
+        $billingUser = User::factory()->create(['department' => 'Billing & Claims']);
+        $erUser = User::factory()->create(['department' => 'Emergency Room']);
+
+        $tx = ClearanceTransaction::create([
+            'enccode' => 'ENC-DELAY-REROUTE-01',
+            'hospital_number' => '000000910001',
+            'patient_name' => 'MENDOZA, ELENA',
+            'room_ward' => 'Medical Ward',
+            'disposition' => 'Improved',
+            'diagnosis' => 'Pneumonia',
+            'overall_status' => 'Routing in Progress',
+        ]);
+        // Simulate routed 22 hours ago
+        $tx->created_at = now()->subHours(22);
+        $tx->save();
+
+        // Pharmacy leaves a pending remark, then clears without typing a new remark -> carried onto ClearanceLog
+        $this->actingAs($pharmaUser)
+            ->post('/clearance/pending-remarks', [
+                'enccode' => 'ENC-DELAY-REROUTE-01',
+                'department' => 'Pharmacy',
+                'remarks' => 'Awaiting patient watcher to return unused IV fluids',
+            ])
+            ->assertRedirect();
+
+        $this->actingAs($pharmaUser)
+            ->post('/clearance', [
+                'enccode' => 'ENC-DELAY-REROUTE-01',
+                'department' => 'Pharmacy',
+            ])
+            ->assertRedirect();
+
+        $pharmaLog = ClearanceLog::where('enccode', 'ENC-DELAY-REROUTE-01')
+            ->where('department', 'Pharmacy')
+            ->firstOrFail();
+        $this->assertSame('Awaiting patient watcher to return unused IV fluids', $pharmaLog->remarks);
+        $this->assertSame(0, ClearancePendingRemark::where('enccode', 'ENC-DELAY-REROUTE-01')->where('department', 'Pharmacy')->count());
+
+        // Laboratory still pending with a pending remark
+        $this->actingAs($labUser)
+            ->post('/clearance/pending-remarks', [
+                'enccode' => 'ENC-DELAY-REROUTE-01',
+                'department' => 'Laboratory',
+                'remarks' => 'Pending repeat CBC specimen',
+            ])
+            ->assertRedirect();
+
+        // Billing sees cleared Pharmacy station remark & pending Laboratory remark
+        $this->actingAs($billingUser)
+            ->get('/billing')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Dashboard/Billing')
+                ->where('routedPatients.0.enccode', 'ENC-DELAY-REROUTE-01')
+                ->where('routedPatients.0.stations.0.department', 'Pharmacy')
+                ->where('routedPatients.0.stations.0.clearance_remark', 'Awaiting patient watcher to return unused IV fluids')
+                ->where('routedPatients.0.stations.1.department', 'Laboratory')
+                ->where('routedPatients.0.stations.1.pending_remark.remarks', 'Pending repeat CBC specimen')
+            );
+
+        // Cost Center completed history and daily printable report show the preserved clearance remark
+        $this->actingAs($pharmaUser)
+            ->get('/')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Dashboard/CostCenter')
+                ->where('historyPatients.0.clearance_remark', 'Awaiting patient watcher to return unused IV fluids')
+            );
+
+        $today = now('Asia/Manila')->toDateString();
+        $this->actingAs($pharmaUser)
+            ->get("/cost-center/reports/print?date={$today}")
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Dashboard/PrintCostCenterReport')
+                ->where('records.0.remarks', 'Awaiting patient watcher to return unused IV fluids')
+            );
+
+        // Ward sees cleared_remarks while still Routing in Progress
+        $this->actingAs($wardUser)
+            ->get('/')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Dashboard/Ward')
+                ->where('activeQueue.0.cleared_remarks.0.remarks', 'Awaiting patient watcher to return unused IV fluids')
+            );
+
+        // ER still cannot re-route even a stalled Routing in Progress ER transaction
+        ClearanceTransaction::create([
+            'enccode' => 'ENC-ER-STALLED',
+            'hospital_number' => '000000910002',
+            'patient_name' => 'ER, STALLED',
+            'room_ward' => 'Emergency Room',
+            'disposition' => 'Improved',
+            'overall_status' => 'Routing in Progress',
+        ]);
+        $this->actingAs($erUser)
+            ->post('/clearance/reroute', ['enccode' => 'ENC-ER-STALLED', 'reason' => 'Stalled'])
+            ->assertForbidden();
+
+        // Admitted ward re-routes the stalled 22h Routing in Progress patient
+        $this->actingAs($wardUser)
+            ->post('/clearance/reroute', [
+                'enccode' => 'ENC-DELAY-REROUTE-01',
+                'reason' => 'Stayed overnight after 22h hold; new charges added',
+            ])
+            ->assertRedirect();
+
+        $updated = $tx->fresh();
+        $this->assertSame('Routing in Progress', $updated->overall_status);
+        $this->assertSame(1, $updated->reroute_count);
+        $this->assertSame('Stayed overnight after 22h hold; new charges added', $updated->reroute_reason);
+        $this->assertTrue($updated->created_at->diffInMinutes(now()) < 2);
+
+        $history = ClearanceRerouteHistory::where('enccode', 'ENC-DELAY-REROUTE-01')->firstOrFail();
+        $this->assertSame('Routing in Progress', $history->previous_status);
+        $this->assertSame('Awaiting patient watcher to return unused IV fluids', $history->previous_logs[0]['remarks']);
+        $this->assertSame('Pending repeat CBC specimen', $history->previous_pending_remarks[0]['remarks']);
+        $this->assertSame(0, ClearanceLog::where('enccode', 'ENC-DELAY-REROUTE-01')->count());
+        $this->assertSame(0, ClearancePendingRemark::where('enccode', 'ENC-DELAY-REROUTE-01')->count());
     }
 }

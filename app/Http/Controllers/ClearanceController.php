@@ -712,6 +712,7 @@ class ClearanceController extends Controller
         $validated = $request->validate([
             'enccode' => 'required|string|exists:clearance_transactions,enccode',
             'department' => 'required|string',
+            'remarks' => 'nullable|string|max:500',
         ]);
 
         $userDept = trim((string) ($request->user()->department ?? ''));
@@ -726,18 +727,28 @@ class ClearanceController extends Controller
             ]);
         }
 
-        ClearanceLog::firstOrCreate([
+        $matchingPendingRemarks = ClearancePendingRemark::where('enccode', $validated['enccode'])
+            ->get()
+            ->filter(fn ($remark) => BillingController::departmentsMatch($validated['department'], (string) $remark->department));
+
+        $explicitRemark = filled($validated['remarks'] ?? null) ? trim((string) $validated['remarks']) : null;
+        $carriedPendingRemark = $matchingPendingRemarks->first()?->remarks;
+        $resolvedRemark = $explicitRemark ?? (filled($carriedPendingRemark) ? trim((string) $carriedPendingRemark) : null);
+
+        $log = ClearanceLog::firstOrCreate([
             'enccode' => $validated['enccode'],
             'department' => $validated['department'],
         ], [
             'user_id' => $request->user()->id,
+            'remarks' => $resolvedRemark,
         ]);
 
-        // Clear any pending remarks for this department once it signs off
-        ClearancePendingRemark::where('enccode', $validated['enccode'])
-            ->get()
-            ->filter(fn ($remark) => BillingController::departmentsMatch($validated['department'], (string) $remark->department))
-            ->each->delete();
+        if ($resolvedRemark !== null && $log->remarks !== $resolvedRemark) {
+            $log->update(['remarks' => $resolvedRemark]);
+        }
+
+        // Clear any pending remarks for this department once it signs off (now preserved on ClearanceLog)
+        $matchingPendingRemarks->each->delete();
 
         self::recalculateStatus($validated['enccode']);
 
@@ -862,6 +873,7 @@ class ClearanceController extends Controller
                 'diagnosis' => $txn->diagnosis ?: '—',
                 'overall_status' => $txn->overall_status,
                 'cleared_by' => $log->user->name ?? 'Staff',
+                'remarks' => $log->remarks,
                 'cleared_time' => $log->created_at->timezone('Asia/Manila')->format('h:i A'),
                 'routed_time' => $txn->created_at ? $txn->created_at->timezone('Asia/Manila')->format('h:i A') : '—',
                 'turnaround_formatted' => $turnaroundSec !== null ? BillingController::formatDuration($turnaroundSec) : '—',
@@ -882,7 +894,8 @@ class ClearanceController extends Controller
     }
 
     /**
-     * Re-route a previously cleared (or archived) patient from an admitted ward back to pending clearance.
+     * Re-route a patient from an admitted ward (including stalled pending or cleared/archived cycles)
+     * back to pending clearance with a fresh clock while preserving the previous cycle snapshot.
      * Excluded for ER, Outpatient/HDU, Billing, Supervisor, Cost Centers, and ICT/Admin.
      */
     public function rerouteTransaction(Request $request)
@@ -905,9 +918,9 @@ class ClearanceController extends Controller
             abort(403, 'You can only re-route patients belonging to your own ward.');
         }
 
-        if (!in_array($tx->overall_status, ['Cleared', 'Archived'], true)) {
+        if (!in_array($tx->overall_status, ['Routing in Progress', 'Cleared', 'Archived'], true)) {
             return back()->withErrors([
-                'reroute' => 'Only cleared or archived patients can be re-routed.',
+                'reroute' => 'Cancelled transactions cannot be re-routed.',
             ]);
         }
 
@@ -924,6 +937,19 @@ class ClearanceController extends Controller
                 'department' => $log->department,
                 'cleared_by' => $log->user->name ?? 'Staff',
                 'cleared_at' => $log->created_at?->toIso8601String(),
+                'remarks' => $log->remarks,
+            ])->values()->all();
+
+            $existingPendingRemarks = ClearancePendingRemark::where('enccode', $tx->enccode)
+                ->with('user:id,name')
+                ->orderBy('updated_at', 'asc')
+                ->get();
+
+            $previousPendingRemarks = $existingPendingRemarks->map(fn ($rem) => [
+                'department' => $rem->department,
+                'remarks' => $rem->remarks,
+                'updated_by' => $rem->user->name ?? 'Staff',
+                'updated_at' => $rem->updated_at?->toIso8601String(),
             ])->values()->all();
 
             $nextCycle = ((int) $tx->reroute_count) + 1;
@@ -933,8 +959,9 @@ class ClearanceController extends Controller
                 'cycle_number' => $nextCycle,
                 'previous_status' => $tx->overall_status,
                 'previous_routed_at' => $tx->created_at,
-                'previous_cleared_at' => $tx->updated_at,
+                'previous_cleared_at' => $tx->cleared_at ?? $tx->updated_at,
                 'previous_logs' => $previousLogs,
+                'previous_pending_remarks' => $previousPendingRemarks,
                 'reroute_reason' => $reason,
                 'rerouted_by' => $user->name,
                 'rerouted_by_user_id' => $user->id,
@@ -1062,7 +1089,10 @@ class ClearanceController extends Controller
             ->get();
 
         $enccodes = $wardTransactions->pluck('enccode')->toArray();
-        $allLogs = ClearanceLog::whereIn('enccode', $enccodes)->get()->groupBy('enccode');
+        $allLogs = ClearanceLog::whereIn('enccode', $enccodes)
+            ->with('user:id,name')
+            ->get()
+            ->groupBy('enccode');
 
         foreach ($wardTransactions->where('overall_status', 'Routing in Progress') as $tx) {
             self::recalculateStatus($tx->enccode, $tx, $allLogs->get($tx->enccode, collect()));
@@ -1074,9 +1104,18 @@ class ClearanceController extends Controller
             ->groupBy('enccode');
 
         $wardTransactions->transform(function ($tx) use ($allLogs, $allPendingRemarks) {
-            $tx->cleared_departments = isset($allLogs[$tx->enccode])
-                ? $allLogs[$tx->enccode]->pluck('department')->toArray()
-                : [];
+            $logsForTx = $allLogs[$tx->enccode] ?? collect();
+            $tx->cleared_departments = $logsForTx->pluck('department')->toArray();
+            $tx->cleared_remarks = $logsForTx
+                ->filter(fn ($log) => filled($log->remarks))
+                ->map(fn ($log) => [
+                    'department' => $log->department,
+                    'remarks' => $log->remarks,
+                    'cleared_by' => $log->user->name ?? 'Staff',
+                    'cleared_at' => $log->created_at?->toIso8601String(),
+                ])
+                ->values()
+                ->toArray();
             $tx->pending_remarks = isset($allPendingRemarks[$tx->enccode])
                 ? $allPendingRemarks[$tx->enccode]->map(fn ($r) => [
                     'department' => $r->department,
@@ -1134,7 +1173,8 @@ class ClearanceController extends Controller
             'overall_status' => $transaction ? $transaction->overall_status : null,
             'can_reroute' => (bool) (
                 $transaction
-                && in_array($transaction->overall_status, ['Cleared', 'Archived'], true)
+                && DepartmentRoleResolver::isAdmittedWard($stationDepartment)
+                && in_array($transaction->overall_status, ['Routing in Progress', 'Cleared', 'Archived'], true)
                 && strcasecmp(trim((string) $transaction->room_ward), trim($stationDepartment)) === 0
             ),
             'reroute_count' => (int) ($transaction->reroute_count ?? 0),

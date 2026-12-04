@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { Head, router } from '@inertiajs/react';
 import PortalLayout from '@/Layouts/PortalLayout';
 import TurnaroundChart from '@/Components/TurnaroundChart'; // <-- IMPORTED CHART
@@ -7,17 +7,61 @@ import ConfirmDialog from '@/Components/ConfirmDialog';
 import EditTransactionModal from '@/Components/EditTransactionModal';
 import { formatArrivalInputValue } from '@/utils/clearanceRouting';
 
-export default function AdminDashboard({ staff = [], departments = [], transactions = [] }) {
+const MONTH_OPTIONS = [
+    { value: '01', label: 'January' },
+    { value: '02', label: 'February' },
+    { value: '03', label: 'March' },
+    { value: '04', label: 'April' },
+    { value: '05', label: 'May' },
+    { value: '06', label: 'June' },
+    { value: '07', label: 'July' },
+    { value: '08', label: 'August' },
+    { value: '09', label: 'September' },
+    { value: '10', label: 'October' },
+    { value: '11', label: 'November' },
+    { value: '12', label: 'December' },
+];
+
+function isNationalHoliday(holiday) {
+    return holiday?.created_by === 'System (PH National)';
+}
+
+function formatHolidayDisplay(dateStr) {
+    if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+        return { dateLabel: dateStr || '—', weekday: '' };
+    }
+    const [year, month, day] = dateStr.split('-').map(Number);
+    const dt = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
+    return {
+        dateLabel: dt.toLocaleDateString('en-US', {
+            month: 'short',
+            day: '2-digit',
+            year: 'numeric',
+            timeZone: 'UTC',
+        }),
+        weekday: dt.toLocaleDateString('en-US', {
+            weekday: 'short',
+            timeZone: 'UTC',
+        }),
+    };
+}
+
+export default function AdminDashboard({ staff = [], departments = [], holidays = [], transactions = [] }) {
     // Default to analytics tab so the chart is the first thing the Admin sees
     const [activeTab, setActiveTab] = useState('analytics'); 
     const [searchTerms, setSearchTerms] = useState({
         patients: '',
         staff: '',
         departments: '',
+        holidays: '',
     });
     const [toast, setToast] = useState(null);
     const [patientFilter, setPatientFilter] = useState('all');
+    const [patientWardFilter, setPatientWardFilter] = useState('all');
+    const [patientFlagFilter, setPatientFlagFilter] = useState('all');
     const [staffFilter, setStaffFilter] = useState('all'); // 'all', 'online', 'offline'
+    const [staffDeptFilter, setStaffDeptFilter] = useState('all');
+    const [deptCategoryFilter, setDeptCategoryFilter] = useState('all');
     const [confirmState, setConfirmState] = useState(null);
     const [isConfirmRunning, setIsConfirmRunning] = useState(false);
     const isFirstMount = useRef(true);
@@ -36,7 +80,7 @@ export default function AdminDashboard({ staff = [], departments = [], transacti
     useEffect(() => {
         const pollInterval = setInterval(() => {
             router.reload({
-                only: ['staff', 'transactions'],
+                only: ['staff', 'transactions', 'holidays'],
                 preserveScroll: true,
                 preserveState: true,
             });
@@ -81,6 +125,19 @@ export default function AdminDashboard({ staff = [], departments = [], transacti
     const [deptErrors, setDeptErrors] = useState({});
     const [isSavingDept, setIsSavingDept] = useState(false);
 
+    // Holiday State
+    const todayLocal = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+    const currentYear = todayLocal.slice(0, 4);
+    const [holidayYearFilter, setHolidayYearFilter] = useState(() =>
+        holidays.some((h) => (h.holiday_date || '').startsWith(currentYear)) ? currentYear : 'all'
+    );
+    const [holidayMonthFilter, setHolidayMonthFilter] = useState('all');
+    const [holidayScopeFilter, setHolidayScopeFilter] = useState('all'); // 'all' | 'upcoming' | 'national' | 'local'
+    const [isHolidayModalOpen, setIsHolidayModalOpen] = useState(false);
+    const [holidayForm, setHolidayForm] = useState({ holiday_date: '', name: '' });
+    const [holidayErrors, setHolidayErrors] = useState({});
+    const [isSavingHoliday, setIsSavingHoliday] = useState(false);
+
     // Patient Edit State
     const [editingPatient, setEditingPatient] = useState(null);
     const [patientEditForm, setPatientEditForm] = useState({
@@ -101,7 +158,7 @@ export default function AdminDashboard({ staff = [], departments = [], transacti
     useEffect(() => {
         const handleSlashShortcut = (event) => {
             if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
-            if (isAddUserModalOpen || editingUser || isDeptModalOpen || editingPatient || confirmState) return;
+            if (isAddUserModalOpen || editingUser || isDeptModalOpen || isHolidayModalOpen || editingPatient || confirmState) return;
             const target = event.target;
             if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) {
                 return;
@@ -113,40 +170,161 @@ export default function AdminDashboard({ staff = [], departments = [], transacti
         };
         window.addEventListener('keydown', handleSlashShortcut);
         return () => window.removeEventListener('keydown', handleSlashShortcut);
-    }, [activeTab, isAddUserModalOpen, editingUser, isDeptModalOpen, editingPatient, confirmState]);
+    }, [activeTab, isAddUserModalOpen, editingUser, isDeptModalOpen, isHolidayModalOpen, editingPatient, confirmState]);
 
-    const filteredStaff = staff.filter(user => {
-        const term = (searchTerms.staff || '').toLowerCase();
-        const matchesSearch = 
-            (user.name || '').toLowerCase().includes(term) || 
-            (user.department || '').toLowerCase().includes(term) ||
-            (user.email || '').toLowerCase().includes(term) ||
-            (user.last_ip_address || '').includes(term);
+    const staffDeptOptions = [...new Set(staff.map((u) => (u.department || '').trim()).filter(Boolean))]
+        .sort((a, b) => a.localeCompare(b));
+
+    const staffTerm = (searchTerms.staff || '').trim().toLowerCase();
+    const filteredStaff = staff.filter((user) => {
+        const matchesSearch =
+            !staffTerm ||
+            (user.name || '').toLowerCase().includes(staffTerm) ||
+            (user.department || '').toLowerCase().includes(staffTerm) ||
+            (user.email || '').toLowerCase().includes(staffTerm) ||
+            (user.last_ip_address || '').includes(staffTerm);
 
         if (!matchesSearch) return false;
-        if (staffFilter === 'online') return user.is_online;
-        if (staffFilter === 'offline') return !user.is_online;
+        if (staffFilter === 'online' && !user.is_online) return false;
+        if (staffFilter === 'offline' && user.is_online) return false;
+        if (staffDeptFilter !== 'all' && user.department !== staffDeptFilter) return false;
         return true;
     });
 
-    const deptTerm = (searchTerms.departments || '').toLowerCase();
-    const filteredDepts = departments.filter(dept => 
-        dept.name.toLowerCase().includes(deptTerm) || 
-        dept.category.toLowerCase().includes(deptTerm)
-    );
+    const hasActiveStaffFilters =
+        staffFilter !== 'all' ||
+        staffDeptFilter !== 'all' ||
+        staffTerm !== '';
 
-    const filteredTransactions = transactions.filter(tx => {
-        const term = (searchTerms.patients || '').toLowerCase();
-        const matchesSearch = 
-            (tx.patient_name || '').toLowerCase().includes(term) || 
-            (tx.hospital_number || '').includes(term) ||
-            (tx.enccode || '').toLowerCase().includes(term) ||
-            (tx.room_ward || '').toLowerCase().includes(term);
+    const resetStaffFilters = () => {
+        setStaffFilter('all');
+        setStaffDeptFilter('all');
+        setSearchTerms((prev) => ({ ...prev, staff: '' }));
+    };
+
+    const deptCategoryOrder = ['Ward', 'Cost Center', 'Management', 'System'];
+    const deptCategoryOptions = [...new Set(departments.map((d) => (d.category || '').trim()).filter(Boolean))]
+        .sort((a, b) => {
+            const idxA = deptCategoryOrder.indexOf(a);
+            const idxB = deptCategoryOrder.indexOf(b);
+            if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+            if (idxA !== -1) return -1;
+            if (idxB !== -1) return 1;
+            return a.localeCompare(b);
+        });
+
+    const deptTerm = (searchTerms.departments || '').trim().toLowerCase();
+    const filteredDepts = departments.filter((dept) => {
+        const matchesSearch =
+            !deptTerm ||
+            (dept.name || '').toLowerCase().includes(deptTerm) ||
+            (dept.category || '').toLowerCase().includes(deptTerm);
 
         if (!matchesSearch) return false;
-        if (patientFilter === 'all') return true;
-        return tx.overall_status === patientFilter;
+        if (deptCategoryFilter !== 'all' && dept.category !== deptCategoryFilter) return false;
+        return true;
     });
+
+    const hasActiveDeptFilters =
+        deptCategoryFilter !== 'all' ||
+        deptTerm !== '';
+
+    const resetDeptFilters = () => {
+        setDeptCategoryFilter('all');
+        setSearchTerms((prev) => ({ ...prev, departments: '' }));
+    };
+
+    const holidayYears = useMemo(() => {
+        const set = new Set();
+        holidays.forEach((h) => {
+            if (h.holiday_date && h.holiday_date.length >= 4) {
+                set.add(h.holiday_date.slice(0, 4));
+            }
+        });
+        return Array.from(set).sort();
+    }, [holidays]);
+
+    const holidayTerm = (searchTerms.holidays || '').toLowerCase().trim();
+    const filteredHolidays = useMemo(() => {
+        return [...holidays]
+            .sort((a, b) => (a.holiday_date || '').localeCompare(b.holiday_date || ''))
+            .filter((h) => {
+                const dateStr = h.holiday_date || '';
+                if (holidayYearFilter !== 'all' && !dateStr.startsWith(`${holidayYearFilter}-`)) {
+                    return false;
+                }
+                if (holidayMonthFilter !== 'all' && dateStr.slice(5, 7) !== holidayMonthFilter) {
+                    return false;
+                }
+                if (holidayScopeFilter === 'upcoming' && dateStr < todayLocal) {
+                    return false;
+                }
+                if (holidayScopeFilter === 'national' && !isNationalHoliday(h)) {
+                    return false;
+                }
+                if (holidayScopeFilter === 'local' && isNationalHoliday(h)) {
+                    return false;
+                }
+                if (holidayTerm) {
+                    const formatted = formatHolidayDisplay(dateStr).dateLabel.toLowerCase();
+                    return (
+                        (h.name || '').toLowerCase().includes(holidayTerm) ||
+                        dateStr.includes(holidayTerm) ||
+                        formatted.includes(holidayTerm) ||
+                        (h.created_by || '').toLowerCase().includes(holidayTerm)
+                    );
+                }
+                return true;
+            });
+    }, [holidays, holidayYearFilter, holidayMonthFilter, holidayScopeFilter, holidayTerm, todayLocal]);
+
+    const hasActiveHolidayFilters =
+        holidayYearFilter !== 'all' ||
+        holidayMonthFilter !== 'all' ||
+        holidayScopeFilter !== 'all' ||
+        holidayTerm !== '';
+
+    const resetHolidayFilters = () => {
+        setHolidayYearFilter('all');
+        setHolidayMonthFilter('all');
+        setHolidayScopeFilter('all');
+        setSearchTerms((prev) => ({ ...prev, holidays: '' }));
+    };
+
+    const patientWardOptions = [...new Set(transactions.map((tx) => (tx.room_ward || '').trim()).filter(Boolean))]
+        .sort((a, b) => a.localeCompare(b));
+
+    const patientTerm = (searchTerms.patients || '').trim().toLowerCase();
+    const filteredTransactions = transactions.filter((tx) => {
+        const matchesSearch =
+            !patientTerm ||
+            (tx.patient_name || '').toLowerCase().includes(patientTerm) ||
+            (tx.hospital_number || '').includes(patientTerm) ||
+            (tx.enccode || '').toLowerCase().includes(patientTerm) ||
+            (tx.room_ward || '').toLowerCase().includes(patientTerm);
+
+        if (!matchesSearch) return false;
+        if (patientFilter !== 'all' && tx.overall_status !== patientFilter) return false;
+        if (patientWardFilter !== 'all' && (tx.room_ward || '') !== patientWardFilter) return false;
+        if (patientFlagFilter === 'oecb' && !tx.is_oecb) return false;
+        if (patientFlagFilter === 'oxygen' && !tx.has_oxygen) return false;
+        if (patientFlagFilter === 'or' && !tx.requires_or) return false;
+        if (patientFlagFilter === 'nicu' && !tx.requires_nicu) return false;
+        return true;
+    });
+
+    const hasActivePatientFilters =
+        patientFilter !== 'all' ||
+        patientWardFilter !== 'all' ||
+        patientFlagFilter !== 'all' ||
+        patientTerm !== '';
+
+    const resetPatientFilters = () => {
+        setPatientFilter('all');
+        setPatientWardFilter('all');
+        setPatientFlagFilter('all');
+        setSearchTerms((prev) => ({ ...prev, patients: '' }));
+    };
 
     const activeRoutingCount = transactions.filter(t => t.overall_status === 'Routing in Progress').length;
 
@@ -446,6 +624,65 @@ export default function AdminDashboard({ staff = [], departments = [], transacti
         });
     };
 
+    const openHolidayModal = () => {
+        setHolidayErrors({});
+        setHolidayForm({
+            holiday_date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' }),
+            name: '',
+        });
+        setIsHolidayModalOpen(true);
+    };
+
+    const handleSaveHoliday = (e) => {
+        e.preventDefault();
+        setHolidayErrors({});
+        setIsSavingHoliday(true);
+        router.post('/admin/holidays', holidayForm, {
+            preserveScroll: true,
+            onSuccess: () => {
+                const savedYear = (holidayForm.holiday_date || '').slice(0, 4);
+                if (savedYear && holidayYearFilter !== 'all' && holidayYearFilter !== savedYear) {
+                    setHolidayYearFilter(savedYear);
+                }
+                setHolidayMonthFilter('all');
+                if (holidayScopeFilter === 'national') {
+                    setHolidayScopeFilter('all');
+                }
+                setIsHolidayModalOpen(false);
+                showToast(`Added holiday: ${holidayForm.name} (${holidayForm.holiday_date}).`);
+            },
+            onError: (errors) => {
+                setHolidayErrors(errors);
+            },
+            onFinish: () => setIsSavingHoliday(false),
+        });
+    };
+
+    const handleDeleteHoliday = (id, name, dateStr) => {
+        setConfirmState({
+            title: 'Remove Holiday',
+            message: `Remove ${name} (${dateStr}) from holidays? Credit and Collection will return to regular office hours on this date if it is a weekday.`,
+            confirmLabel: 'Remove Holiday',
+            tone: 'danger',
+            onConfirm: () => {
+                setIsConfirmRunning(true);
+                router.delete(`/admin/holidays/${id}`, {
+                    preserveScroll: true,
+                    onSuccess: () => {
+                        setConfirmState(null);
+                        showToast(`Removed holiday: ${name}.`);
+                    },
+                    onError: (errors) => {
+                        const msg = Object.values(errors || {}).flat().find(Boolean);
+                        setConfirmState(null);
+                        showToast(msg || `Failed to remove ${name}.`, true);
+                    },
+                    onFinish: () => setIsConfirmRunning(false),
+                });
+            },
+        });
+    };
+
     const availableWards = departments.filter(d => d.category === 'Ward').map(d => d.name);
     const wardOptions = availableWards.length > 0 ? availableWards : ['Emergency Room', 'Surgical Ward', 'Ortho Ward', 'OB Ward', 'Outpatient'];
 
@@ -514,6 +751,22 @@ export default function AdminDashboard({ staff = [], departments = [], transacti
                             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"></path></svg>
                             <span>Departments &amp; Wards</span>
                         </button>
+
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('holidays')}
+                            className={`w-full flex items-center justify-between px-4 py-3 rounded-lg text-sm font-bold transition-colors border ${activeTab === 'holidays' ? 'bg-teal-500/20 text-teal-300 border-teal-400/30' : 'text-slate-300 hover:text-white hover:bg-slate-800 border-transparent'}`}
+                        >
+                            <div className="flex items-center space-x-3">
+                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                                <span>Holidays</span>
+                            </div>
+                            {holidays.length > 0 && (
+                                <span className="bg-slate-700 text-slate-200 text-xs px-2 py-0.5 rounded-full font-mono tabular-nums font-bold">
+                                    {holidays.length}
+                                </span>
+                            )}
+                        </button>
                     </nav>
                 </div>
 
@@ -526,66 +779,20 @@ export default function AdminDashboard({ staff = [], departments = [], transacti
                                 {activeTab === 'patients' && 'Clearance Routing Management'}
                                 {activeTab === 'staff' && 'Staff Accounts & Active Users'}
                                 {activeTab === 'departments' && 'Hospital Departments'}
+                                {activeTab === 'holidays' && 'Holidays & Local Non-Working Days'}
                             </h3>
                             <p className="text-xs text-slate-500 font-medium">
                                 {activeTab === 'analytics' && 'Monitor live department clearance speeds.'}
                                 {activeTab === 'patients' && 'View, cancel, or re-activate patient clearance transactions.'}
                                 {activeTab === 'staff' && `Monitor real-time online staff and manage permissions (${activeUsersCount} currently online).`}
                                 {activeTab === 'departments' && 'Manage available wards and cost centers.'}
+                                {activeTab === 'holidays' && 'Configure national or local holidays to unlock Billing off-hours Credit & Collection clearance.'}
                             </p>
                         </div>
                         
                         <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
-                            {activeTab === 'patients' && (
-                                <div className="flex flex-wrap items-center gap-1 bg-slate-200/80 p-1 rounded-lg text-xs font-bold">
-                                    {[
-                                        { id: 'all', label: 'All' },
-                                        { id: 'Routing in Progress', label: 'In Progress' },
-                                        { id: 'Cleared', label: 'Cleared' },
-                                        { id: 'Cancelled', label: 'Cancelled' },
-                                        { id: 'Archived', label: 'Archived' },
-                                    ].map(pill => (
-                                        <button
-                                            type="button"
-                                            key={pill.id}
-                                            onClick={() => setPatientFilter(pill.id)}
-                                            className={`px-2.5 py-1 rounded-md transition-colors ${patientFilter === pill.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
-                                        >
-                                            {pill.label}
-                                        </button>
-                                    ))}
-                                </div>
-                            )}
-
-                            {activeTab === 'staff' && (
-                                <div className="flex items-center space-x-1 bg-slate-200/80 p-1 rounded-lg text-xs font-bold">
-                                    <button
-                                        type="button"
-                                        onClick={() => setStaffFilter('all')}
-                                        className={`px-2.5 py-1 rounded-md transition-colors ${staffFilter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
-                                    >
-                                        All ({staff.length})
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setStaffFilter('online')}
-                                        className={`px-2.5 py-1 rounded-md transition-colors flex items-center space-x-1.5 ${staffFilter === 'online' ? 'bg-white text-emerald-800 shadow-sm' : 'text-emerald-700 hover:text-emerald-900'}`}
-                                    >
-                                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" aria-hidden="true"></span>
-                                        <span>Online ({activeUsersCount})</span>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setStaffFilter('offline')}
-                                        className={`px-2.5 py-1 rounded-md transition-colors ${staffFilter === 'offline' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
-                                    >
-                                        Offline ({staff.length - activeUsersCount})
-                                    </button>
-                                </div>
-                            )}
-
                             {activeTab !== 'analytics' && (
-                                <div className="w-full md:w-64 relative">
+                                <div className="w-full md:w-72 relative">
                                     <svg className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
                                     <input 
                                         ref={searchInputRef}
@@ -594,7 +801,7 @@ export default function AdminDashboard({ staff = [], departments = [], transacti
                                         onChange={e => updateActiveSearchTerm(e.target.value)}
                                         aria-label={`Search ${activeTab}`}
                                         className="w-full pl-9 pr-8 py-2 rounded-lg border-slate-300 shadow-sm focus:ring-2 focus:ring-teal-500 focus:border-teal-500 text-sm transition-all" 
-                                        placeholder={`Search ${activeTab === 'patients' ? 'patients, hospital #...' : activeTab}...`}
+                                        placeholder={`Search ${activeTab === 'patients' ? 'patients, hospital #, ward...' : activeTab === 'staff' ? 'staff, email, department, IP...' : activeTab}...`}
                                     />
                                     {activeSearchTerm ? (
                                         <button
@@ -606,7 +813,7 @@ export default function AdminDashboard({ staff = [], departments = [], transacti
                                             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                                         </button>
                                     ) : (
-                                        <kbd className="hidden sm:inline-block absolute right-2.5 top-2 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-slate-400 bg-slate-100 border border-slate-200 rounded">
+                                        <kbd className="hidden sm:inline-block absolute right-2.5 top-2 px-1.5 py-0.5 text-[11px] font-mono font-semibold text-slate-400 bg-slate-100 border border-slate-200 rounded">
                                             /
                                         </kbd>
                                     )}
@@ -624,8 +831,278 @@ export default function AdminDashboard({ staff = [], departments = [], transacti
                                     <span>Add New</span>
                                 </button>
                             )}
+                            {activeTab === 'holidays' && (
+                                <button type="button" onClick={openHolidayModal} className="bg-teal-600 hover:bg-teal-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm transition-colors whitespace-nowrap flex items-center space-x-1">
+                                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4"></path></svg>
+                                    <span>Add Holiday</span>
+                                </button>
+                            )}
                         </div>
                     </div>
+
+                    {activeTab === 'patients' && (
+                        <div className="px-6 py-3 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                            <div className="flex flex-wrap items-center gap-2.5">
+                                <div
+                                    className="inline-flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200 text-xs font-bold"
+                                    role="group"
+                                    aria-label="Filter routed patients by status"
+                                >
+                                    {[
+                                        { id: 'all', label: 'All' },
+                                        { id: 'Routing in Progress', label: 'In Progress' },
+                                        { id: 'Cleared', label: 'Cleared' },
+                                        { id: 'Cancelled', label: 'Cancelled' },
+                                        { id: 'Archived', label: 'Archived' },
+                                    ].map((pill) => (
+                                        <button
+                                            key={pill.id}
+                                            type="button"
+                                            aria-pressed={patientFilter === pill.id}
+                                            onClick={() => setPatientFilter(pill.id)}
+                                            className={`px-2.5 py-1 rounded-md transition-colors ${patientFilter === pill.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+                                        >
+                                            {pill.label}
+                                        </button>
+                                    ))}
+                                </div>
+
+                                <select
+                                    aria-label="Filter routed patients by originating ward"
+                                    value={patientWardFilter}
+                                    onChange={(e) => setPatientWardFilter(e.target.value)}
+                                    className="py-1.5 pl-3 pr-7 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-700 focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
+                                >
+                                    <option value="all">All Wards</option>
+                                    {patientWardOptions.map((ward) => (
+                                        <option key={ward} value={ward}>{ward}</option>
+                                    ))}
+                                </select>
+
+                                <select
+                                    aria-label="Filter routed patients by clinical flag"
+                                    value={patientFlagFilter}
+                                    onChange={(e) => setPatientFlagFilter(e.target.value)}
+                                    className="py-1.5 pl-3 pr-7 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-700 focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
+                                >
+                                    <option value="all">All Flags</option>
+                                    <option value="oecb">OECB</option>
+                                    <option value="oxygen">Oxygen</option>
+                                    <option value="or">+ OR</option>
+                                    <option value="nicu">Baby / NICU</option>
+                                </select>
+                            </div>
+
+                            <div className="flex items-center gap-3 text-xs">
+                                {hasActivePatientFilters && (
+                                    <button
+                                        type="button"
+                                        onClick={resetPatientFilters}
+                                        className="font-bold text-teal-700 hover:text-teal-900 underline"
+                                    >
+                                        Reset filters
+                                    </button>
+                                )}
+                                <span className="font-semibold text-slate-500 tabular-nums">
+                                    Showing <strong className="text-slate-800">{filteredTransactions.length}</strong> of {transactions.length}
+                                </span>
+                            </div>
+                        </div>
+                    )}
+
+                    {activeTab === 'staff' && (
+                        <div className="px-6 py-3 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                            <div className="flex flex-wrap items-center gap-2.5">
+                                <div
+                                    className="inline-flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200 text-xs font-bold"
+                                    role="group"
+                                    aria-label="Filter staff accounts by status"
+                                >
+                                    <button
+                                        type="button"
+                                        aria-pressed={staffFilter === 'all'}
+                                        onClick={() => setStaffFilter('all')}
+                                        className={`px-2.5 py-1 rounded-md tabular-nums transition-colors ${staffFilter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+                                    >
+                                        All ({staff.length})
+                                    </button>
+                                    <button
+                                        type="button"
+                                        aria-pressed={staffFilter === 'online'}
+                                        onClick={() => setStaffFilter('online')}
+                                        className={`px-2.5 py-1 rounded-md tabular-nums transition-colors inline-flex items-center gap-1.5 ${staffFilter === 'online' ? 'bg-white text-emerald-800 shadow-sm' : 'text-emerald-700 hover:text-emerald-900'}`}
+                                    >
+                                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" aria-hidden="true"></span>
+                                        <span>Online ({activeUsersCount})</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        aria-pressed={staffFilter === 'offline'}
+                                        onClick={() => setStaffFilter('offline')}
+                                        className={`px-2.5 py-1 rounded-md tabular-nums transition-colors ${staffFilter === 'offline' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+                                    >
+                                        Offline ({staff.length - activeUsersCount})
+                                    </button>
+                                </div>
+
+                                <select
+                                    aria-label="Filter staff accounts by assigned department"
+                                    value={staffDeptFilter}
+                                    onChange={(e) => setStaffDeptFilter(e.target.value)}
+                                    className="py-1.5 pl-3 pr-7 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-700 focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
+                                >
+                                    <option value="all">All Departments</option>
+                                    {staffDeptOptions.map((dept) => (
+                                        <option key={dept} value={dept}>{dept}</option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            <div className="flex items-center gap-3 text-xs">
+                                {hasActiveStaffFilters && (
+                                    <button
+                                        type="button"
+                                        onClick={resetStaffFilters}
+                                        className="font-bold text-teal-700 hover:text-teal-900 underline"
+                                    >
+                                        Reset filters
+                                    </button>
+                                )}
+                                <span className="font-semibold text-slate-500 tabular-nums">
+                                    Showing <strong className="text-slate-800">{filteredStaff.length}</strong> of {staff.length}
+                                </span>
+                            </div>
+                        </div>
+                    )}
+
+                    {activeTab === 'departments' && (
+                        <div className="px-6 py-3 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                            <div
+                                className="inline-flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200 text-xs font-bold"
+                                role="group"
+                                aria-label="Filter departments by category"
+                            >
+                                <button
+                                    type="button"
+                                    aria-pressed={deptCategoryFilter === 'all'}
+                                    onClick={() => setDeptCategoryFilter('all')}
+                                    className={`px-2.5 py-1 rounded-md tabular-nums transition-colors ${deptCategoryFilter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+                                >
+                                    All Categories ({departments.length})
+                                </button>
+                                {deptCategoryOptions.map((cat) => (
+                                    <button
+                                        key={cat}
+                                        type="button"
+                                        aria-pressed={deptCategoryFilter === cat}
+                                        onClick={() => setDeptCategoryFilter(cat)}
+                                        className={`px-2.5 py-1 rounded-md tabular-nums transition-colors ${deptCategoryFilter === cat ? 'bg-white text-teal-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+                                    >
+                                        {cat} ({departments.filter((d) => d.category === cat).length})
+                                    </button>
+                                ))}
+                            </div>
+
+                            <div className="flex items-center gap-3 text-xs">
+                                {hasActiveDeptFilters && (
+                                    <button
+                                        type="button"
+                                        onClick={resetDeptFilters}
+                                        className="font-bold text-teal-700 hover:text-teal-900 underline"
+                                    >
+                                        Reset filters
+                                    </button>
+                                )}
+                                <span className="font-semibold text-slate-500 tabular-nums">
+                                    Showing <strong className="text-slate-800">{filteredDepts.length}</strong> of {departments.length}
+                                </span>
+                            </div>
+                        </div>
+                    )}
+
+                    {activeTab === 'holidays' && (
+                        <div className="px-6 py-3 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                            <div className="flex flex-wrap items-center gap-2.5">
+                                {holidayYears.length > 0 && (
+                                    <div
+                                        className="inline-flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200 text-xs font-bold"
+                                        role="group"
+                                        aria-label="Filter holidays by year"
+                                    >
+                                        <button
+                                            type="button"
+                                            aria-pressed={holidayYearFilter === 'all'}
+                                            onClick={() => setHolidayYearFilter('all')}
+                                            className={`px-2.5 py-1 rounded-md transition-colors ${holidayYearFilter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+                                        >
+                                            All Years
+                                        </button>
+                                        {holidayYears.map((yr) => (
+                                            <button
+                                                key={yr}
+                                                type="button"
+                                                aria-pressed={holidayYearFilter === yr}
+                                                onClick={() => setHolidayYearFilter(yr)}
+                                                className={`px-2.5 py-1 rounded-md tabular-nums transition-colors ${holidayYearFilter === yr ? 'bg-white text-teal-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+                                            >
+                                                {yr}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+
+                                <div
+                                    className="inline-flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200 text-xs font-bold"
+                                    role="group"
+                                    aria-label="Filter holidays by type"
+                                >
+                                    {[
+                                        { id: 'all', label: 'All Types' },
+                                        { id: 'upcoming', label: 'Upcoming' },
+                                        { id: 'national', label: 'National' },
+                                        { id: 'local', label: 'Local / Custom' },
+                                    ].map((opt) => (
+                                        <button
+                                            key={opt.id}
+                                            type="button"
+                                            aria-pressed={holidayScopeFilter === opt.id}
+                                            onClick={() => setHolidayScopeFilter(opt.id)}
+                                            className={`px-2.5 py-1 rounded-md transition-colors ${holidayScopeFilter === opt.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+                                        >
+                                            {opt.label}
+                                        </button>
+                                    ))}
+                                </div>
+
+                                <select
+                                    aria-label="Filter holidays by month"
+                                    value={holidayMonthFilter}
+                                    onChange={(e) => setHolidayMonthFilter(e.target.value)}
+                                    className="py-1.5 pl-3 pr-7 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-700 focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
+                                >
+                                    <option value="all">All Months</option>
+                                    {MONTH_OPTIONS.map((m) => (
+                                        <option key={m.value} value={m.value}>{m.label}</option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            <div className="flex items-center gap-3 text-xs">
+                                {hasActiveHolidayFilters && (
+                                    <button
+                                        type="button"
+                                        onClick={resetHolidayFilters}
+                                        className="font-bold text-teal-700 hover:text-teal-900 underline"
+                                    >
+                                        Reset filters
+                                    </button>
+                                )}
+                                <span className="font-semibold text-slate-500 tabular-nums">
+                                    Showing <strong className="text-slate-800">{filteredHolidays.length}</strong> of {holidays.length}
+                                </span>
+                            </div>
+                        </div>
+                    )}
 
                     <div className={`overflow-y-auto flex-1 ${activeTab === 'analytics' ? 'bg-slate-50/50' : 'bg-white'}`}>
                         {activeTab === 'analytics' ? (
@@ -639,45 +1116,74 @@ export default function AdminDashboard({ staff = [], departments = [], transacti
                                 <thead className="sticky top-0 bg-white shadow-sm z-10">
                                     {activeTab === 'patients' ? (
                                         <tr className="text-slate-500 text-[11px] font-bold uppercase tracking-wider border-b border-slate-200 bg-slate-50">
-                                            <th className="p-4 pl-6">Patient & Encounter</th>
-                                            <th className="p-4">Originating Ward</th>
-                                            <th className="p-4">Status & Cleared Stations</th>
-                                            <th className="p-4 text-right pr-6">Routing Actions</th>
+                                            <th className="p-3.5 pl-6">Patient & Encounter</th>
+                                            <th className="p-3.5">Originating Ward</th>
+                                            <th className="p-3.5">Status & Cleared Stations</th>
+                                            <th className="p-3.5 text-right pr-6">Routing Actions</th>
                                         </tr>
                                     ) : activeTab === 'staff' ? (
                                         <tr className="text-slate-500 text-[11px] font-bold uppercase tracking-wider border-b border-slate-200 bg-slate-50">
-                                            <th className="p-4 pl-6">Staff Member & Account</th>
-                                            <th className="p-4">Assigned Department</th>
-                                            <th className="p-4">Live Status & Activity</th>
-                                            <th className="p-4 text-right pr-6">Actions</th>
+                                            <th className="p-3.5 pl-6">Staff Member & Account</th>
+                                            <th className="p-3.5">Assigned Department</th>
+                                            <th className="p-3.5">Live Status & Activity</th>
+                                            <th className="p-3.5 text-right pr-6">Actions</th>
+                                        </tr>
+                                    ) : activeTab === 'holidays' ? (
+                                        <tr className="text-slate-500 text-[11px] font-bold uppercase tracking-wider border-b border-slate-200 bg-slate-50">
+                                            <th className="p-3.5 pl-6">Date</th>
+                                            <th className="p-3.5">Holiday / Occasion</th>
+                                            <th className="p-3.5">Classification</th>
+                                            <th className="p-3.5 text-right pr-6">Action</th>
                                         </tr>
                                     ) : (
                                         <tr className="text-slate-500 text-[11px] font-bold uppercase tracking-wider border-b border-slate-200 bg-slate-50">
-                                            <th className="p-4 pl-6">Department Name</th>
-                                            <th className="p-4">Category</th>
-                                            <th className="p-4 text-right pr-6">Actions</th>
+                                            <th className="p-3.5 pl-6">Department Name</th>
+                                            <th className="p-3.5">Category</th>
+                                            <th className="p-3.5 text-right pr-6">Actions</th>
                                         </tr>
                                     )}
                                 </thead>
                                 <tbody className="text-sm divide-y divide-slate-100">
                                     {activeTab === 'patients' ? (
                                         filteredTransactions.length === 0 ? (
-                                            <tr><td colSpan="4" className="p-8 text-center text-slate-500 italic">No routed patient records found.</td></tr>
+                                            <tr>
+                                                <td colSpan="4" className="p-10 text-center">
+                                                    <p className="text-sm font-bold text-slate-700">
+                                                        {transactions.length === 0
+                                                            ? 'No routed patient records found.'
+                                                            : 'No routed patients match your current filters.'}
+                                                    </p>
+                                                    <p className="text-xs text-slate-500 mt-1">
+                                                        {transactions.length === 0
+                                                            ? 'Try searching by patient name or hospital number to load older records.'
+                                                            : 'Try clearing the status, ward, flag, or search filters.'}
+                                                    </p>
+                                                    {transactions.length > 0 && hasActivePatientFilters && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={resetPatientFilters}
+                                                            className="mt-3 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors"
+                                                        >
+                                                            Reset Filters
+                                                        </button>
+                                                    )}
+                                                </td>
+                                            </tr>
                                         ) : (
                                             filteredTransactions.map((tx) => (
                                                 <tr key={tx.id} className="hover:bg-slate-50 transition-colors">
-                                                    <td className="p-4 pl-6">
+                                                    <td className="p-3.5 pl-6">
                                                         <div className="font-bold text-slate-800 text-sm leading-snug">{tx.patient_name}</div>
                                                         <div className="flex flex-wrap items-center gap-2 mt-1 text-xs">
-                                                            <span className="font-mono text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
+                                                            <span className="font-mono text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 tabular-nums">
                                                                 Hosp #: {tx.hospital_number}
                                                             </span>
-                                                            <span className="font-mono text-slate-400 text-[11px]">
+                                                            <span className="font-mono text-slate-500 text-[11px] tabular-nums">
                                                                 Enc: {tx.enccode}
                                                             </span>
                                                         </div>
-                                                        <div className="flex items-center gap-2 mt-1.5">
-                                                            <span className="text-[11px] text-slate-400">
+                                                        <div className="flex flex-wrap items-center gap-2 mt-1.5">
+                                                            <span className="text-[11px] text-slate-500 tabular-nums">
                                                                 Routed: {new Date(tx.created_at).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })} {new Date(tx.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                                                             </span>
                                                             {tx.is_oecb ? (
@@ -702,13 +1208,13 @@ export default function AdminDashboard({ staff = [], departments = [], transacti
                                                             ) : null}
                                                         </div>
                                                     </td>
-                                                    <td className="p-4">
+                                                    <td className="p-3.5">
                                                         <span className="font-bold text-slate-700 text-sm block">{tx.room_ward || 'Unknown Ward'}</span>
                                                         {tx.encoded_by && (
-                                                            <span className="text-xs text-slate-400 block mt-0.5">By: {tx.encoded_by}</span>
+                                                            <span className="text-xs text-slate-500 block mt-0.5">By: {tx.encoded_by}</span>
                                                         )}
                                                     </td>
-                                                    <td className="p-4">
+                                                    <td className="p-3.5">
                                                         <div className="mb-2">
                                                             <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold border ${
                                                                 tx.overall_status === 'Cleared'
@@ -739,11 +1245,11 @@ export default function AdminDashboard({ staff = [], departments = [], transacti
                                                                     </span>
                                                                 ))
                                                             ) : (
-                                                                <span className="text-xs text-slate-400 italic">No stations cleared yet</span>
+                                                                <span className="text-xs text-slate-500 italic">No stations cleared yet</span>
                                                             )}
                                                         </div>
                                                     </td>
-                                                    <td className="p-4 pr-6 text-right">
+                                                    <td className="p-3.5 pr-6 text-right">
                                                         <div className="flex items-center justify-end gap-2 flex-wrap">
                                                             <button
                                                                 type="button"
@@ -803,11 +1309,33 @@ export default function AdminDashboard({ staff = [], departments = [], transacti
                                         )
                                     ) : activeTab === 'staff' ? (
                                         filteredStaff.length === 0 ? (
-                                            <tr><td colSpan="4" className="p-8 text-center text-slate-500 italic">No staff accounts match your filter criteria.</td></tr>
+                                            <tr>
+                                                <td colSpan="4" className="p-10 text-center">
+                                                    <p className="text-sm font-bold text-slate-700">
+                                                        {staff.length === 0
+                                                            ? 'No staff accounts configured yet.'
+                                                            : 'No staff accounts match your current filters.'}
+                                                    </p>
+                                                    <p className="text-xs text-slate-500 mt-1">
+                                                        {staff.length === 0
+                                                            ? 'Click "Add User / Admin" to create the first staff account.'
+                                                            : 'Try clearing the status, department, or search filters.'}
+                                                    </p>
+                                                    {staff.length > 0 && hasActiveStaffFilters && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={resetStaffFilters}
+                                                            className="mt-3 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors"
+                                                        >
+                                                            Reset Filters
+                                                        </button>
+                                                    )}
+                                                </td>
+                                            </tr>
                                         ) : (
                                             filteredStaff.map((user) => (
                                                 <tr key={user.id} className="hover:bg-slate-50 transition-colors">
-                                                    <td className="p-4 pl-6">
+                                                    <td className="p-3.5 pl-6">
                                                         <div className="flex items-center space-x-3">
                                                             <div className="relative shrink-0">
                                                                 <div className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs ${
@@ -828,24 +1356,24 @@ export default function AdminDashboard({ staff = [], departments = [], transacti
                                                                         <span className="bg-teal-100 text-teal-800 border border-teal-200 text-[11px] font-bold px-1.5 py-0.5 rounded">ADMIN</span>
                                                                     )}
                                                                 </div>
-                                                                <div className="text-xs text-slate-400 font-medium">{user.email}</div>
+                                                                <div className="text-xs text-slate-500 font-medium">{user.email}</div>
                                                             </div>
                                                         </div>
                                                     </td>
-                                                    <td className="p-4">
+                                                    <td className="p-3.5">
                                                         <span className="bg-slate-100 text-slate-700 text-xs font-bold px-2.5 py-1 rounded border border-slate-200">{user.department}</span>
                                                     </td>
-                                                    <td className="p-4">
+                                                    <td className="p-3.5">
                                                         {user.is_online ? (
                                                             <div>
                                                                 <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                                                                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1.5" aria-hidden="true"></span>
                                                                     Active Now
                                                                 </span>
-                                                                <div className="text-[11px] text-slate-400 mt-1 flex items-center space-x-2">
+                                                                <div className="text-[11px] text-slate-500 mt-1 flex items-center space-x-2">
                                                                     <span>{user.last_seen_human}</span>
                                                                     {user.last_ip_address && (
-                                                                        <span className="font-mono text-[11px] bg-slate-100 px-1.5 py-0.5 rounded text-slate-500 border border-slate-200">
+                                                                        <span className="font-mono text-[11px] bg-slate-100 px-1.5 py-0.5 rounded text-slate-600 border border-slate-200">
                                                                             IP: {user.last_ip_address}
                                                                         </span>
                                                                     )}
@@ -853,36 +1381,155 @@ export default function AdminDashboard({ staff = [], departments = [], transacti
                                                             </div>
                                                         ) : (
                                                             <div>
-                                                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-500 border border-slate-200">
+                                                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600 border border-slate-200">
                                                                     <span className="w-1.5 h-1.5 rounded-full bg-slate-400 mr-1.5" aria-hidden="true"></span>
                                                                     Offline
                                                                 </span>
-                                                                <div className="text-[11px] text-slate-400 mt-1">
+                                                                <div className="text-[11px] text-slate-500 mt-1">
                                                                     {user.last_seen_at ? `Last active ${user.last_seen_human}` : 'Never logged in'}
                                                                 </div>
                                                             </div>
                                                         )}
                                                     </td>
-                                                    <td className="p-4 pr-6 text-right">
+                                                    <td className="p-3.5 pr-6 text-right">
                                                         <button type="button" onClick={() => openEditModal(user)} className="text-teal-700 hover:text-teal-900 font-bold text-xs mr-4 transition-colors">EDIT</button>
                                                         <button type="button" onClick={() => handleDeleteUser(user.id, user.name)} className="text-rose-600 hover:text-rose-800 font-bold text-xs transition-colors disabled:opacity-50" disabled={user.department === 'ICT / Admin'}>DELETE</button>
                                                     </td>
                                                 </tr>
                                             ))
                                         )
+                                    ) : activeTab === 'holidays' ? (
+                                        filteredHolidays.length === 0 ? (
+                                            <tr>
+                                                <td colSpan="4" className="p-10 text-center">
+                                                    <p className="text-sm font-bold text-slate-700">
+                                                        {holidays.length === 0
+                                                            ? 'No holidays configured yet.'
+                                                            : 'No holidays match your current filters.'}
+                                                    </p>
+                                                    <p className="text-xs text-slate-500 mt-1">
+                                                        {holidays.length === 0
+                                                            ? 'Click "Add Holiday" to configure a national or local holiday.'
+                                                            : 'Try clearing the year, type, month, or search filters.'}
+                                                    </p>
+                                                    {holidays.length > 0 && hasActiveHolidayFilters && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={resetHolidayFilters}
+                                                            className="mt-3 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors"
+                                                        >
+                                                            Reset Filters
+                                                        </button>
+                                                    )}
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            filteredHolidays.map((h) => {
+                                                const isToday = h.holiday_date === todayLocal;
+                                                const isPast = (h.holiday_date || '') < todayLocal;
+                                                const isNational = isNationalHoliday(h);
+                                                const { dateLabel, weekday } = formatHolidayDisplay(h.holiday_date);
+                                                return (
+                                                    <tr
+                                                        key={h.id}
+                                                        className={`hover:bg-slate-50 transition-colors ${isToday ? 'bg-teal-50/40' : ''}`}
+                                                    >
+                                                        <td className="p-3.5 pl-6 whitespace-nowrap align-middle">
+                                                            <div className="flex items-center gap-2">
+                                                                <span className={`text-sm font-bold tabular-nums ${isPast ? 'text-slate-600' : 'text-slate-900'}`}>
+                                                                    {dateLabel}
+                                                                </span>
+                                                                {weekday && (
+                                                                    <span className="text-xs font-semibold text-slate-500">
+                                                                        {weekday}
+                                                                    </span>
+                                                                )}
+                                                                {isToday && (
+                                                                    <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                                                        TODAY
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
+                                                                {h.holiday_date}
+                                                            </div>
+                                                        </td>
+                                                        <td className={`p-3.5 font-bold align-middle ${isPast ? 'text-slate-600' : 'text-slate-900'}`}>
+                                                            {h.name}
+                                                        </td>
+                                                        <td className="p-3.5 align-middle">
+                                                            <div className="flex flex-wrap items-center gap-2">
+                                                                <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ${
+                                                                    isNational
+                                                                        ? 'bg-slate-100 text-slate-700 border-slate-200'
+                                                                        : 'bg-teal-50 text-teal-800 border-teal-200'
+                                                                }`}>
+                                                                    {isNational ? 'PH National' : 'Local / Custom'}
+                                                                </span>
+                                                                {!isNational && h.created_by && (
+                                                                    <span className="text-xs text-slate-500">
+                                                                        by {h.created_by}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        </td>
+                                                        <td className="p-3.5 pr-6 text-right align-middle">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleDeleteHoliday(h.id, h.name, h.holiday_date)}
+                                                                aria-label={`Remove ${h.name} (${h.holiday_date})`}
+                                                                className="text-rose-600 hover:text-rose-800 font-bold text-xs transition-colors"
+                                                            >
+                                                                Remove
+                                                            </button>
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })
+                                        )
                                     ) : (
                                         filteredDepts.length === 0 ? (
-                                            <tr><td colSpan="3" className="p-8 text-center text-slate-500 italic">No departments found. Add one to get started.</td></tr>
+                                            <tr>
+                                                <td colSpan="3" className="p-10 text-center">
+                                                    <p className="text-sm font-bold text-slate-700">
+                                                        {departments.length === 0
+                                                            ? 'No departments or wards found.'
+                                                            : 'No departments match your current filters.'}
+                                                    </p>
+                                                    <p className="text-xs text-slate-500 mt-1">
+                                                        {departments.length === 0
+                                                            ? 'Click "Add New" to configure a ward, cost center, or department.'
+                                                            : 'Try clearing the category or search filters.'}
+                                                    </p>
+                                                    {departments.length > 0 && hasActiveDeptFilters && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={resetDeptFilters}
+                                                            className="mt-3 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors"
+                                                        >
+                                                            Reset Filters
+                                                        </button>
+                                                    )}
+                                                </td>
+                                            </tr>
                                         ) : (
                                             filteredDepts.map((dept) => (
                                                 <tr key={dept.id} className="hover:bg-slate-50 transition-colors">
-                                                    <td className="p-4 pl-6 font-bold text-slate-800">{dept.name}</td>
-                                                    <td className="p-4">
-                                                        <span className={`text-xs font-bold px-2.5 py-1 rounded border ${dept.category === 'Cost Center' ? 'bg-amber-50 text-amber-700 border-amber-200' : (dept.category === 'Ward' ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-slate-100 text-slate-700 border-slate-200')}`}>
+                                                    <td className="p-3.5 pl-6 font-bold text-slate-800">{dept.name}</td>
+                                                    <td className="p-3.5">
+                                                        <span className={`text-xs font-bold px-2.5 py-1 rounded border ${
+                                                            dept.category === 'Cost Center'
+                                                                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                                                : dept.category === 'Ward'
+                                                                    ? 'bg-sky-50 text-sky-800 border-sky-200'
+                                                                    : dept.category === 'Management'
+                                                                        ? 'bg-teal-50 text-teal-800 border-teal-200'
+                                                                        : 'bg-slate-100 text-slate-700 border-slate-200'
+                                                        }`}>
                                                             {dept.category}
                                                         </span>
                                                     </td>
-                                                    <td className="p-4 pr-6 text-right">
+                                                    <td className="p-3.5 pr-6 text-right">
                                                         <button type="button" onClick={() => openDeptModal(dept)} className="text-teal-700 hover:text-teal-900 font-bold text-xs mr-4 transition-colors">EDIT</button>
                                                         <button type="button" onClick={() => handleDeleteDepartment(dept.id, dept.name)} className="text-rose-600 hover:text-rose-800 font-bold text-xs transition-colors">DELETE</button>
                                                     </td>
@@ -1043,6 +1690,43 @@ export default function AdminDashboard({ staff = [], departments = [], transacti
                                 <button type="button" disabled={isSavingDept} onClick={() => setIsDeptModalOpen(false)} className="px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-50">Cancel</button>
                                 <button type="submit" disabled={isSavingDept} className="px-4 py-2 text-sm font-bold text-white bg-teal-600 hover:bg-teal-700 rounded-lg shadow-sm transition-colors disabled:opacity-50">
                                     {isSavingDept ? 'Saving...' : 'Save Department'}
+                                </button>
+                            </div>
+                        </form>
+            </Modal>
+
+            {/* ADD HOLIDAY MODAL */}
+            <Modal
+                show={isHolidayModalOpen}
+                onClose={() => { if (!isSavingHoliday) setIsHolidayModalOpen(false); }}
+                closeable={!isSavingHoliday}
+                maxWidth="md"
+                zIndexClass="z-[100]"
+            >
+                        <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex justify-between items-center">
+                            <h3 className="font-bold text-slate-800">Add Holiday (Local / National)</h3>
+                            <button type="button" aria-label="Close modal" disabled={isSavingHoliday} onClick={() => setIsHolidayModalOpen(false)} className="text-slate-400 hover:text-rose-500 transition-colors disabled:opacity-50">
+                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                            </button>
+                        </div>
+                        <form onSubmit={handleSaveHoliday} className="p-6 space-y-4">
+                            <div>
+                                <label htmlFor="admin-holiday-date" className="block text-xs font-bold text-slate-600 uppercase mb-1">Holiday Date</label>
+                                <input id="admin-holiday-date" type="date" value={holidayForm.holiday_date} onChange={e => setHolidayForm({...holidayForm, holiday_date: e.target.value})} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-teal-500 focus:border-teal-500" required />
+                                {holidayErrors.holiday_date && <p className="text-xs text-rose-600 mt-1 font-medium">{holidayErrors.holiday_date}</p>}
+                            </div>
+                            <div>
+                                <label htmlFor="admin-holiday-name" className="block text-xs font-bold text-slate-600 uppercase mb-1">Holiday Name / Occasion</label>
+                                <input id="admin-holiday-name" type="text" value={holidayForm.name} onChange={e => setHolidayForm({...holidayForm, name: e.target.value})} placeholder="e.g. Roxas City Fiesta / Local Holiday" className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-teal-500 focus:border-teal-500" required />
+                                {holidayErrors.name && <p className="text-xs text-rose-600 mt-1 font-medium">{holidayErrors.name}</p>}
+                            </div>
+                            <p className="text-xs text-slate-500">
+                                Credit and Collection will be treated as closed on this date, unlocking Billing &amp; Claims off-hours clearance for the entire day.
+                            </p>
+                            <div className="pt-4 flex justify-end gap-2 border-t border-slate-100">
+                                <button type="button" disabled={isSavingHoliday} onClick={() => setIsHolidayModalOpen(false)} className="px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-50">Cancel</button>
+                                <button type="submit" disabled={isSavingHoliday} className="px-4 py-2 text-sm font-bold text-white bg-teal-600 hover:bg-teal-700 rounded-lg shadow-sm transition-colors disabled:opacity-50">
+                                    {isSavingHoliday ? 'Saving...' : 'Save Holiday'}
                                 </button>
                             </div>
                         </form>

@@ -26,6 +26,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::put('/admin/departments/{id}', [AdminController::class, 'updateDepartment'])->name('admin.departments.update');
     Route::delete('/admin/departments/{id}', [AdminController::class, 'deleteDepartment'])->name('admin.departments.destroy');
 
+    Route::post('/admin/holidays', [AdminController::class, 'storeHoliday'])->name('admin.holidays.store');
+    Route::delete('/admin/holidays/{id}', [AdminController::class, 'deleteHoliday'])->name('admin.holidays.destroy');
+
     Route::put('/admin/transactions/{id}', [AdminController::class, 'updateTransaction'])->name('admin.transactions.update');
     Route::post('/admin/transactions/{id}/clear-all', [AdminController::class, 'clearAllCostCenters'])->name('admin.transactions.clear-all');
     Route::post('/admin/transactions/{id}/cancel', [AdminController::class, 'cancelTransaction'])->name('admin.transactions.cancel');

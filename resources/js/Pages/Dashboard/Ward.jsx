@@ -713,10 +713,25 @@ export default function Ward({
                                                         </a>
                                                     </div>
                                                 ) : (
-                                                    <span className="inline-flex items-center px-3 py-1.5 rounded-md text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                                                        <svg className="w-3 h-3 mr-1.5 animate-spin" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
-                                                        Routing in Progress
-                                                    </span>
+                                                    <div className="flex flex-wrap items-center justify-end gap-2">
+                                                        {showAdditionalClearance && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setRerouteTarget(tx);
+                                                                    setRerouteReason('');
+                                                                }}
+                                                                className="inline-flex items-center px-3 py-1.5 rounded-md text-xs font-bold bg-amber-600 text-white hover:bg-amber-700 transition-colors shadow-sm"
+                                                            >
+                                                                <svg className="w-3.5 h-3.5 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
+                                                                Re-Route Clearance
+                                                            </button>
+                                                        )}
+                                                        <span className="inline-flex items-center px-3 py-1.5 rounded-md text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                                                            <svg className="w-3 h-3 mr-1.5 animate-spin" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                                                            Routing in Progress
+                                                        </span>
+                                                    </div>
                                                 )}
                                             </div>
                                         </div>
@@ -768,26 +783,59 @@ export default function Ward({
                                                 })
                                                 .filter(Boolean);
 
-                                            if (activeRemarks.length === 0) return null;
+                                            const clearedRemarks = requiredDepts
+                                                .filter((dept) => isDepartmentCleared(tx.cleared_departments, dept))
+                                                .map((dept) => {
+                                                    const found = findDepartmentRemark(tx.cleared_remarks, dept);
+                                                    return found ? { dept, ...found } : null;
+                                                })
+                                                .filter(Boolean);
+
+                                            if (activeRemarks.length === 0 && clearedRemarks.length === 0) return null;
 
                                             return (
-                                                <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2.5 space-y-1.5">
-                                                    <div className="text-[11px] font-bold uppercase tracking-wider text-amber-900">
-                                                        Pending Cost Center Remarks
-                                                    </div>
-                                                    <div className="space-y-1">
-                                                        {activeRemarks.map((rem) => (
-                                                            <div key={rem.dept} className="text-xs text-amber-950 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                                                                <span className="font-bold text-amber-900">{rem.dept}:</span>
-                                                                <span className="font-medium">{rem.remarks}</span>
-                                                                {rem.updated_by && (
-                                                                    <span className="text-[11px] text-amber-800/80">
-                                                                        ({rem.updated_by}{rem.updated_at ? ` · ${new Date(rem.updated_at).toLocaleTimeString('en-US', { timeZone: 'Asia/Manila', hour: '2-digit', minute: '2-digit' })}` : ''})
-                                                                    </span>
-                                                                )}
+                                                <div className="mt-3 space-y-2">
+                                                    {activeRemarks.length > 0 && (
+                                                        <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2.5 space-y-1.5">
+                                                            <div className="text-[11px] font-bold uppercase tracking-wider text-amber-900">
+                                                                Pending Cost Center Remarks
                                                             </div>
-                                                        ))}
-                                                    </div>
+                                                            <div className="space-y-1">
+                                                                {activeRemarks.map((rem) => (
+                                                                    <div key={rem.dept} className="text-xs text-amber-950 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                                                        <span className="font-bold text-amber-900">{rem.dept}:</span>
+                                                                        <span className="font-medium">{rem.remarks}</span>
+                                                                        {rem.updated_by && (
+                                                                            <span className="text-[11px] text-amber-800/80">
+                                                                                ({rem.updated_by}{rem.updated_at ? ` · ${new Date(rem.updated_at).toLocaleTimeString('en-US', { timeZone: 'Asia/Manila', hour: '2-digit', minute: '2-digit' })}` : ''})
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                ))}
+                                                            </div>
+                                                        </div>
+                                                    )}
+
+                                                    {clearedRemarks.length > 0 && (
+                                                        <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2.5 space-y-1.5">
+                                                            <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-900">
+                                                                Cleared Station Remarks
+                                                            </div>
+                                                            <div className="space-y-1">
+                                                                {clearedRemarks.map((rem) => (
+                                                                    <div key={rem.dept} className="text-xs text-emerald-950 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                                                        <span className="font-bold text-emerald-900">{rem.dept}:</span>
+                                                                        <span className="font-medium">{rem.remarks}</span>
+                                                                        {rem.cleared_by && (
+                                                                            <span className="text-[11px] text-emerald-800/80">
+                                                                                ({rem.cleared_by}{rem.cleared_at ? ` · ${new Date(rem.cleared_at).toLocaleTimeString('en-US', { timeZone: 'Asia/Manila', hour: '2-digit', minute: '2-digit' })}` : ''})
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                ))}
+                                                            </div>
+                                                        </div>
+                                                    )}
                                                 </div>
                                             );
                                         })()}
@@ -1026,7 +1074,7 @@ export default function Ward({
                     className="p-6 space-y-4"
                 >
                     <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 leading-relaxed">
-                        Previously cleared departments for this encounter will be reset to <strong>Pending</strong> so every cost center can re-verify any new charges before discharge.
+                        Any existing department clearances, remarks, and wait timers for this encounter will be archived in re-route history and reset to <strong>Pending</strong> with a fresh clock so every cost center can re-verify before discharge.
                     </div>
 
                     <div>

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Http\Controllers\BillingController;
 use App\Models\Department;
+use App\Models\Holiday;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
@@ -27,6 +28,55 @@ class DepartmentOperatingHours
      * @var array<string, array{is_24_7: bool, open_time: ?string, close_time: ?string}>
      */
     private array $scheduleCache = [];
+
+    /**
+     * @var array<string, string>|null
+     */
+    private ?array $holidayMap = null;
+
+    /**
+     * Load configured holidays (Y-m-d => name) once per service instance.
+     *
+     * @return array<string, string>
+     */
+    private function loadHolidays(): array
+    {
+        if ($this->holidayMap !== null) {
+            return $this->holidayMap;
+        }
+
+        if (!Schema::hasTable('holidays')) {
+            return $this->holidayMap = [];
+        }
+
+        $map = [];
+        foreach (Holiday::query()->get(['holiday_date', 'name']) as $holiday) {
+            if ($holiday->holiday_date) {
+                $map[$holiday->holiday_date->format('Y-m-d')] = (string) $holiday->name;
+            }
+        }
+
+        return $this->holidayMap = $map;
+    }
+
+    /**
+     * Return holiday name if the local calendar date is marked as a holiday.
+     */
+    public function getHolidayNameAt(CarbonInterface $date): ?string
+    {
+        $local = Carbon::instance($date)->timezone(self::TIMEZONE);
+        $map = $this->loadHolidays();
+
+        return $map[$local->format('Y-m-d')] ?? null;
+    }
+
+    /**
+     * Determine whether the local calendar date is marked as a holiday.
+     */
+    public function isHolidayAt(CarbonInterface $date): bool
+    {
+        return $this->getHolidayNameAt($date) !== null;
+    }
 
     /**
      * Load department schedules from the database once per service instance.
@@ -135,7 +185,7 @@ class DepartmentOperatingHours
         $effectiveSeconds = 0;
 
         while ($cursor->lte($lastDay)) {
-            if ($isCredit && $cursor->isWeekend()) {
+            if ($isCredit && ($cursor->isWeekend() || $this->isHolidayAt($cursor))) {
                 $cursor->addDay();
                 continue;
             }
@@ -190,7 +240,7 @@ class DepartmentOperatingHours
         }
 
         $local = ($at ? Carbon::instance($at) : now())->timezone(self::TIMEZONE);
-        if ($this->isCreditAndCollection($department) && $local->isWeekend()) {
+        if ($this->isCreditAndCollection($department) && ($local->isWeekend() || $this->isHolidayAt($local))) {
             return false;
         }
         [$openHour, $openMin] = $this->parseTime($schedule['open_time']);
@@ -225,7 +275,9 @@ class DepartmentOperatingHours
      *     open_time: ?string,
      *     close_time: ?string,
      *     hours_label: string,
-     *     next_open_label: ?string
+     *     next_open_label: ?string,
+     *     is_holiday: bool,
+     *     holiday_name: ?string
      * }
      */
     public function getStatusAt(string $department, ?CarbonInterface $at = null): array
@@ -239,6 +291,8 @@ class DepartmentOperatingHours
                 'close_time' => null,
                 'hours_label' => '24/7',
                 'next_open_label' => null,
+                'is_holiday' => false,
+                'holiday_name' => null,
             ];
         }
 
@@ -249,17 +303,35 @@ class DepartmentOperatingHours
         $openFormatted = $local->copy()->setTime($openHour, $openMin)->format('g:i A');
         $closeFormatted = $local->copy()->setTime($closeHour, $closeMin)->format('g:i A');
         $isOpenNow = $this->isOpenAt($department, $local);
+        $isCredit = $this->isCreditAndCollection($department);
+        $holidayName = $isCredit ? $this->getHolidayNameAt($local) : null;
 
         $nextOpenLabel = null;
         if (!$isOpenNow) {
             $todayOpen = $local->copy()->setTime($openHour, $openMin, 0);
-            $todayClose = $local->copy()->setTime($closeHour, $closeMin, 0);
-            if ($this->isCreditAndCollection($department) && ($local->isWeekend() || ($local->isFriday() && $local->gte($todayClose)))) {
-                $nextOpenLabel = "Opens Mon {$openFormatted}";
+            $isClosedAllToday = $isCredit && ($local->isWeekend() || $holidayName !== null);
+
+            if (!$isClosedAllToday && $local->lt($todayOpen)) {
+                $nextOpenLabel = "Opens {$openFormatted}";
             } else {
-                $nextOpenLabel = $local->lt($todayOpen)
-                    ? "Opens {$openFormatted}"
-                    : "Opens tomorrow {$openFormatted}";
+                $probe = $local->copy()->startOfDay()->addDay();
+                $tomorrow = $probe->copy();
+                if ($isCredit) {
+                    for ($i = 0; $i < 30; $i++) {
+                        if (!$probe->isWeekend() && !$this->isHolidayAt($probe)) {
+                            break;
+                        }
+                        $probe->addDay();
+                    }
+                }
+
+                if ($probe->isSameDay($tomorrow)) {
+                    $nextOpenLabel = "Opens tomorrow {$openFormatted}";
+                } elseif ($local->copy()->startOfDay()->diffInDays($probe) <= 6) {
+                    $nextOpenLabel = "Opens {$probe->format('D')} {$openFormatted}";
+                } else {
+                    $nextOpenLabel = "Opens {$probe->format('M j')} {$openFormatted}";
+                }
             }
         }
 
@@ -270,6 +342,8 @@ class DepartmentOperatingHours
             'close_time' => $schedule['close_time'],
             'hours_label' => "{$openFormatted} – {$closeFormatted}",
             'next_open_label' => $nextOpenLabel,
+            'is_holiday' => $holidayName !== null,
+            'holiday_name' => $holidayName,
         ];
     }
 

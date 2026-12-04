@@ -13,6 +13,7 @@ class ClearanceLog extends Model
         'enccode',
         'department',
         'user_id',
+        'remarks',
     ];
     public function transaction()
     {

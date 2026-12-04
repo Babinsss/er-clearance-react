@@ -89,6 +89,7 @@ class TurnaroundAnalyticsService
                         'room_ward' => $log->transaction->room_ward,
                         'cleared_at' => $log->created_at->toIso8601String(),
                         'cleared_by' => $log->user->name ?? 'Staff',
+                        'remarks' => $log->remarks,
                         'duration_formatted' => BillingController::formatDuration($sec),
                         'duration_minutes' => (int) round($sec / 60),
                         'wall_duration_formatted' => BillingController::formatDuration($wallSec),

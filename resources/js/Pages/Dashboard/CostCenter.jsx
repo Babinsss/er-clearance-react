@@ -278,7 +278,8 @@ export default function CostCenter({
         setIsClearing(true);
         router.post('/clearance', {
             enccode: activeEnccode,
-            department: department
+            department: department,
+            remarks: inlineRemarkText.trim() || null,
         }, {
             preserveScroll: true,
             onSuccess: () => {
@@ -566,6 +567,12 @@ export default function CostCenter({
                                                                         by {pendingRemark.updated_by}
                                                                     </span>
                                                                 )}
+                                                            </div>
+                                                        )}
+                                                        {activeModule === 'completed' && patient.clearance_remark && (
+                                                            <div className="mt-2 rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1.5 text-xs text-slate-800 max-w-md">
+                                                                <span className="font-bold text-slate-700">Clearance remark: </span>
+                                                                <span>{patient.clearance_remark}</span>
                                                             </div>
                                                         )}
                                                     </td>
@@ -906,16 +913,23 @@ export default function CostCenter({
                                         </div>
                                     ) : null}
 
-                                    {/* --- PENDING REASON / REMARK INLINE EDITOR --- */}
+                                    {/* --- PENDING / CLEARANCE REASON INLINE EDITOR --- */}
                                     <div className="p-4 bg-amber-50/60 border-b border-slate-200 space-y-2.5">
                                         <div className="flex flex-wrap items-center justify-between gap-2">
                                             <label htmlFor="inspect-pending-remark" className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-                                                Pending Reason / Remark for Ward
+                                                Pending / Clearance Delay Remark
                                             </label>
                                             <span className="text-[11px] text-slate-500">
-                                                Visible to the originating ward while this clearance remains pending
+                                                Visible to the ward while pending and preserved on the clearance log when cleared
                                             </span>
                                         </div>
+                                        {activeInspectPatient?.date && getWaitMinutes(activeInspectPatient.date) >= 60 && (
+                                            <div className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
+                                                <span>
+                                                    Elapsed wait time: <strong className="tabular-nums">{formatWaitTime(getWaitMinutes(activeInspectPatient.date))}</strong>. Add or keep a remark explaining the turnaround before clearing.
+                                                </span>
+                                            </div>
+                                        )}
                                         <div className="flex flex-wrap gap-1.5">
                                             {QUICK_PENDING_REASONS.map((preset) => (
                                                 <button

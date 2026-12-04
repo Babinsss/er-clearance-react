@@ -20,6 +20,7 @@ export default function Billing({
     canGenerateReports = false,
     canViewMayGoHome = true,
     isBillingHead = false,
+    isBillingStaff = false,
     isQmoUser = false,
     canClearCacOffHours = false,
     cacSchedule = null,
@@ -45,6 +46,29 @@ export default function Billing({
     const [cacClearTarget, setCacClearTarget] = useState(null);
     const [isClearingCac, setIsClearingCac] = useState(false);
     const [cacToast, setCacToast] = useState(null);
+    const [cacSearch, setCacSearch] = useState('');
+
+    const pendingCacPatients = useMemo(() => {
+        return routedPatients
+            .map((patient) => {
+                const cacStation = (patient.stations || []).find(
+                    (st) => st.department === 'Credit and Collection' && st.status !== 'Cleared'
+                );
+                return cacStation ? { ...patient, cacStation } : null;
+            })
+            .filter(Boolean);
+    }, [routedPatients]);
+
+    const filteredPendingCacPatients = useMemo(() => {
+        const term = cacSearch.trim().toLowerCase();
+        if (!term) return pendingCacPatients;
+        return pendingCacPatients.filter((p) =>
+            (p.patient_name || '').toLowerCase().includes(term) ||
+            (p.hospital_number || '').toLowerCase().includes(term) ||
+            (p.enccode || '').toLowerCase().includes(term) ||
+            (p.room_ward || '').toLowerCase().includes(term)
+        );
+    }, [pendingCacPatients, cacSearch]);
     const routingSearchInputRef = useRef(null);
     const archiveSearchInputRef = useRef(null);
 
@@ -110,6 +134,42 @@ export default function Billing({
             ...prev,
             [patientId]: !prev[patientId],
         }));
+    };
+
+    const cacCloseLabel = (cacSchedule?.hours_label || '').split('–')[1]?.trim() || '5:00 PM';
+
+    const renderCacClearControl = (patientRecord, compact = false) => {
+        if (!isBillingStaff) return null;
+        if (canClearCacOffHours) {
+            return (
+                <button
+                    type="button"
+                    onClick={() => setCacClearTarget(patientRecord)}
+                    className={`${compact ? 'mt-1.5 px-2 py-1 rounded' : 'px-2.5 py-1 rounded-lg'} inline-flex items-center bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-bold shadow-sm transition-colors`}
+                >
+                    Clear CAC (Off-Hours)
+                </button>
+            );
+        }
+
+        return (
+            <div className={compact ? 'mt-1.5' : ''}>
+                <button
+                    type="button"
+                    disabled
+                    title={`Credit and Collection is currently open (${cacSchedule?.hours_label || '8:00 AM – 5:00 PM'}). Unlocks at ${cacCloseLabel}, weekends, and holidays.`}
+                    className={`${compact ? 'px-2 py-1 rounded' : 'px-2.5 py-1 rounded-lg'} inline-flex items-center gap-1 bg-slate-100 text-slate-400 border border-slate-200 text-[11px] font-bold cursor-not-allowed`}
+                >
+                    <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                    </svg>
+                    <span>Clear CAC ({cacCloseLabel}+)</span>
+                </button>
+                <div className="text-[11px] font-medium text-slate-500 mt-0.5">
+                    Restricted until {cacCloseLabel} / weekends &amp; holidays
+                </div>
+            </div>
+        );
     };
 
     // Archives Pagination & Print State
@@ -658,6 +718,55 @@ export default function Billing({
                                 )}
                             </button>
                         )}
+
+                        {isBillingStaff && (
+                            <button
+                                type="button"
+                                onClick={() => setActiveTab('cac_clear')}
+                                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-colors border ${
+                                    activeTab === 'cac_clear'
+                                        ? (canClearCacOffHours
+                                            ? 'bg-teal-50 text-teal-900 border-teal-200 shadow-sm'
+                                            : 'bg-amber-50 text-amber-950 border-amber-200 shadow-sm')
+                                        : 'text-slate-600 hover:bg-slate-50 border-transparent'
+                                }`}
+                            >
+                                <div className="flex items-center space-x-2.5 min-w-0">
+                                    <span className={`p-1.5 rounded-lg shrink-0 ${
+                                        activeTab === 'cac_clear'
+                                            ? (canClearCacOffHours ? 'bg-teal-600 text-white' : 'bg-amber-200 text-amber-900')
+                                            : 'bg-slate-100 text-slate-500'
+                                    }`}>
+                                        {canClearCacOffHours ? (
+                                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
+                                        ) : (
+                                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg>
+                                        )}
+                                    </span>
+                                    <div className="text-left min-w-0">
+                                        <span className="block font-bold truncate">Credit &amp; Collection</span>
+                                        <span className={`block text-[11px] font-normal truncate ${
+                                            activeTab === 'cac_clear'
+                                                ? (canClearCacOffHours ? 'text-teal-800/80' : 'text-amber-800')
+                                                : 'text-slate-500'
+                                        }`}>
+                                            {canClearCacOffHours
+                                                ? (cacSchedule?.is_holiday ? `Holiday: ${cacSchedule.holiday_name}` : 'Off-hours clear ready')
+                                                : `Locked until ${cacCloseLabel}`}
+                                        </span>
+                                    </div>
+                                </div>
+                                {pendingCacPatients.length > 0 && (
+                                    <span className={`text-[11px] px-2 py-0.5 rounded-full font-mono tabular-nums font-bold shrink-0 ${
+                                        activeTab === 'cac_clear'
+                                            ? (canClearCacOffHours ? 'bg-teal-600 text-white' : 'bg-amber-600 text-white')
+                                            : 'bg-slate-200 text-slate-700'
+                                    }`}>
+                                        {pendingCacPatients.length}
+                                    </span>
+                                )}
+                            </button>
+                        )}
                     </nav>
                 </div>
 
@@ -1074,22 +1183,16 @@ export default function Billing({
                                                                             >
                                                                                 <div className="min-w-0 pr-2">
                                                                                     <div className="font-bold truncate">{st.department}</div>
-                                                                                    <div className="text-[11px] text-slate-500 truncate" title={st.pending_remark?.remarks || undefined}>
+                                                                                    <div className="text-[11px] text-slate-500 truncate" title={(isCleared ? st.clearance_remark : st.pending_remark?.remarks) || undefined}>
                                                                                         {isCleared
-                                                                                            ? `Cleared by ${st.cleared_by || 'Staff'}`
+                                                                                            ? (st.clearance_remark
+                                                                                                ? `Cleared (${st.cleared_by || 'Staff'}): ${st.clearance_remark}`
+                                                                                                : `Cleared by ${st.cleared_by || 'Staff'}`)
                                                                                             : (st.pending_remark?.remarks
                                                                                                 ? `Note: ${st.pending_remark.remarks}`
                                                                                                 : (isClosedSchedule ? `SLA paused (${st.hours_label})` : 'Pending clearance'))}
                                                                                     </div>
-                                                                                    {canClearCacOffHours && !isCleared && st.department === 'Credit and Collection' && (
-                                                                                        <button
-                                                                                            type="button"
-                                                                                            onClick={() => setCacClearTarget(patient)}
-                                                                                            className="mt-1.5 inline-flex items-center px-2 py-1 rounded bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-bold shadow-sm transition-colors"
-                                                                                        >
-                                                                                            Clear CAC (Off-Hours)
-                                                                                        </button>
-                                                                                    )}
+                                                                                    {isBillingStaff && !isCleared && st.department === 'Credit and Collection' && renderCacClearControl(patient, true)}
                                                                                 </div>
                                                                                 <span
                                                                                     title={badgeTitle}
@@ -1626,6 +1729,146 @@ export default function Billing({
                         <HeadBillingMayGoHomePanel onActiveCountChange={setMghLiveCount} />
                     )}
 
+                    {/* ========================================================================= */}
+                    {/* TAB 6: CREDIT & COLLECTION OFF-HOURS CLEARANCE (BILLING STAFF ONLY)       */}
+                    {/* ========================================================================= */}
+                    {activeTab === 'cac_clear' && isBillingStaff && (
+                        <div className="flex-1 flex flex-col overflow-hidden">
+                            <div className="px-6 py-5 border-b border-slate-200 bg-slate-50 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 shrink-0">
+                                <div>
+                                    <h3 className="text-lg font-extrabold text-slate-800 tracking-tight">
+                                        Credit &amp; Collection Off-Hours Clearance
+                                    </h3>
+                                    <p className="text-xs text-slate-500 font-medium mt-0.5">
+                                        Clear pending Credit and Collection requirements during closed hours (Weeknights {cacCloseLabel} – 8:00 AM, Weekends &amp; Holidays).
+                                    </p>
+                                </div>
+                                <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border shrink-0 ${
+                                    canClearCacOffHours
+                                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                        : 'bg-amber-50 text-amber-900 border-amber-200'
+                                }`}>
+                                    {canClearCacOffHours ? (
+                                        <>
+                                            <span className="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true"></span>
+                                            <span>
+                                                Unlocked{cacSchedule?.is_holiday ? ` (Holiday: ${cacSchedule.holiday_name})` : ''} • {cacSchedule?.next_open_label || 'Off-Hours Active'}
+                                            </span>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <svg className="w-3.5 h-3.5 text-amber-700" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                                            </svg>
+                                            <span>Restricted until {cacCloseLabel} / Weekends &amp; Holidays</span>
+                                        </>
+                                    )}
+                                </span>
+                            </div>
+
+                            {!canClearCacOffHours && (
+                                <div className="mx-6 mt-4 p-3.5 rounded-xl border border-amber-200 bg-amber-50 flex items-start gap-2.5 text-xs text-amber-950 shrink-0">
+                                    <svg className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                    </svg>
+                                    <div>
+                                        <span className="font-bold">Credit &amp; Collection office hours active ({cacSchedule?.hours_label || '8:00 AM – 5:00 PM'}).</span>{' '}
+                                        Only Credit and Collection staff can clear patients during office hours. This queue automatically unlocks at <strong>{cacCloseLabel}</strong> on weekdays, on weekends, and on configured holidays.
+                                    </div>
+                                </div>
+                            )}
+
+                            <div className="p-4 px-6 border-b border-slate-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+                                <div className="relative w-full sm:w-96">
+                                    <svg className="w-4 h-4 absolute left-3 top-2.5 text-slate-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
+                                    </svg>
+                                    <input
+                                        type="text"
+                                        value={cacSearch}
+                                        onChange={(e) => setCacSearch(e.target.value)}
+                                        placeholder="Search pending CAC patients by name, hosp #, or ward..."
+                                        className="w-full pl-9 pr-4 py-1.5 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
+                                    />
+                                </div>
+                                <span className="text-xs font-semibold text-slate-500 tabular-nums">
+                                    Showing <strong>{filteredPendingCacPatients.length}</strong> pending Credit &amp; Collection {filteredPendingCacPatients.length === 1 ? 'patient' : 'patients'}
+                                </span>
+                            </div>
+
+                            <div className="flex-1 overflow-auto bg-slate-50/40">
+                                {filteredPendingCacPatients.length === 0 ? (
+                                    <div className="p-12 text-center">
+                                        <p className="text-sm font-bold text-slate-700">
+                                            {pendingCacPatients.length === 0
+                                                ? 'No patients currently pending Credit & Collection clearance.'
+                                                : 'No pending Credit & Collection patients match your search.'}
+                                        </p>
+                                    </div>
+                                ) : (
+                                    <table className="min-w-full divide-y divide-slate-200 bg-white text-xs">
+                                        <thead className="bg-slate-50 sticky top-0 z-10 border-b border-slate-200">
+                                            <tr className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                                                <th className="pl-6 pr-3 py-3 text-left">Patient &amp; Hospital #</th>
+                                                <th className="px-3.5 py-3 text-left">Ward &amp; Routed</th>
+                                                <th className="px-3.5 py-3 text-left">Overall Clearance</th>
+                                                <th className="px-3.5 py-3 text-left">CAC Wait / Remark</th>
+                                                <th className="pl-3.5 pr-6 py-3 text-right">Billing Override</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-slate-200">
+                                            {filteredPendingCacPatients.map((patient) => (
+                                                <tr key={patient.enccode} className="hover:bg-slate-50/80 transition-colors">
+                                                    <td className="pl-6 pr-3 py-3.5 align-top">
+                                                        <div className="font-bold text-sm text-slate-900">{patient.patient_name}</div>
+                                                        <div className="text-[11px] font-mono text-slate-500 mt-0.5">{patient.hospital_number}</div>
+                                                    </td>
+                                                    <td className="px-3.5 py-3.5 align-top">
+                                                        <span className="inline-flex items-center px-2 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200 font-bold text-[11px]">
+                                                            {patient.room_ward}
+                                                        </span>
+                                                        <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                                                            {new Date(patient.created_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                                                        </div>
+                                                    </td>
+                                                    <td className="px-3.5 py-3.5 align-top tabular-nums">
+                                                        <div className="font-bold text-slate-700">
+                                                            {patient.cleared_stations} of {patient.total_stations} cleared
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setInspectPatient(patient)}
+                                                            className="text-[11px] font-bold text-teal-700 hover:text-teal-900 underline mt-1"
+                                                        >
+                                                            Inspect Stations
+                                                        </button>
+                                                    </td>
+                                                    <td className="px-3.5 py-3.5 align-top">
+                                                        <span className="inline-flex items-center px-2 py-0.5 rounded font-mono font-bold text-[11px] bg-slate-100 text-slate-700 border border-slate-200">
+                                                            {patient.cacStation?.is_department_open
+                                                                ? `Wait ${patient.cacStation?.waiting_formatted || '0m'}`
+                                                                : `${patient.cacStation?.next_open_label || 'Closed'} • SLA paused`}
+                                                        </span>
+                                                        {patient.cacStation?.pending_remark?.remarks && (
+                                                            <div className="text-[11px] font-medium text-amber-900 bg-amber-50 border border-amber-200 rounded px-2 py-1 mt-1 max-w-xs">
+                                                                Note: {patient.cacStation.pending_remark.remarks}
+                                                            </div>
+                                                        )}
+                                                    </td>
+                                                    <td className="pl-3.5 pr-6 py-3.5 align-top text-right">
+                                                        <div className="inline-flex justify-end text-left">
+                                                            {renderCacClearControl(patient, false)}
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                )}
+                            </div>
+                        </div>
+                    )}
+
                 </div>
             </div>
 
@@ -1740,11 +1983,16 @@ export default function Billing({
                                         <tbody className="divide-y divide-slate-100">
                                             {(activeInspectPatient.stations || []).map((st, i) => {
                                                 const isCleared = st.status === 'Cleared';
-                                                const canClearThisCac = canClearCacOffHours && !isCleared && st.department === 'Credit and Collection';
+                                                const showCacClearControl = isBillingStaff && !isCleared && st.department === 'Credit and Collection';
                                                 return (
                                                     <tr key={i} className="hover:bg-slate-50/70 transition-colors">
                                                         <td className="p-3 pl-4 font-bold text-slate-800">
                                                             <div>{st.department}</div>
+                                                            {isCleared && st.clearance_remark && (
+                                                                <div className="text-[11px] font-medium text-emerald-950 bg-emerald-50 border border-emerald-200 rounded px-2 py-1 mt-1">
+                                                                    {st.clearance_remark}
+                                                                </div>
+                                                            )}
                                                             {!isCleared && st.pending_remark?.remarks && (
                                                                 <div className="text-[11px] font-medium text-amber-900 bg-amber-50 border border-amber-200 rounded px-2 py-1 mt-1">
                                                                     {st.pending_remark.remarks}
@@ -1795,17 +2043,9 @@ export default function Billing({
                                                                 : '-'}
                                                         </td>
                                                         <td className="p-3 pr-4 text-slate-600 font-medium">
-                                                            {canClearThisCac ? (
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => setCacClearTarget(activeInspectPatient)}
-                                                                    className="inline-flex items-center px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-bold shadow-sm transition-colors"
-                                                                >
-                                                                    Clear CAC (Off-Hours)
-                                                                </button>
-                                                            ) : (
-                                                                st.cleared_by || '-'
-                                                            )}
+                                                            {showCacClearControl
+                                                                ? renderCacClearControl(activeInspectPatient, false)
+                                                                : (st.cleared_by || '-')}
                                                         </td>
                                                     </tr>
                                                 );
@@ -2035,7 +2275,7 @@ export default function Billing({
                 onClose={() => { if (!isClearingCac) setCacClearTarget(null); }}
                 onConfirm={executeClearCacOffHours}
                 title="Clear Credit & Collection (Off-Hours)"
-                message={`Clear Credit and Collection for ${cacClearTarget?.patient_name || 'this patient'} (${cacClearTarget?.room_ward || ''}) while CAC is closed (${cacSchedule?.next_open_label || 'Weekends / 5:00 PM – 8:00 AM'})? Your name will be recorded as the clearing staff.`}
+                message={`Clear Credit and Collection for ${cacClearTarget?.patient_name || 'this patient'} (${cacClearTarget?.room_ward || ''}) while CAC is closed (${cacSchedule?.is_holiday ? `Holiday: ${cacSchedule.holiday_name} • ` : ''}${cacSchedule?.next_open_label || 'Weekends / Holidays / 5:00 PM – 8:00 AM'})? Your name will be recorded as the clearing staff.`}
                 confirmLabel="Yes, Clear Credit & Collection"
                 tone="teal"
                 loading={isClearingCac}

@@ -189,6 +189,11 @@ export default function PrintCostCenterReport({
                                     <td className="border border-slate-300 px-2 py-1 font-bold text-slate-900">
                                         <div>{row.patient_name}</div>
                                         <div className="text-[10px] font-mono font-normal text-slate-500">{row.enccode}</div>
+                                        {row.remarks && (
+                                            <div className="text-[10px] font-medium text-slate-700 mt-0.5">
+                                                Remark: {row.remarks}
+                                            </div>
+                                        )}
                                     </td>
                                     <td className="border border-slate-300 px-2 py-1 font-mono tabular-nums">{row.hospital_number}</td>
                                     <td className="border border-slate-300 px-2 py-1">{row.room_ward}</td>
