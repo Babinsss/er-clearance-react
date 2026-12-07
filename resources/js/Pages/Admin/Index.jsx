@@ -46,7 +46,7 @@ function formatHolidayDisplay(dateStr) {
     };
 }
 
-export default function AdminDashboard({ staff = [], departments = [], holidays = [], transactions = [] }) {
+export default function AdminDashboard({ auth, staff = [], departments = [], holidays = [], transactions = [] }) {
     // Default to analytics tab so the chart is the first thing the Admin sees
     const [activeTab, setActiveTab] = useState('analytics'); 
     const [searchTerms, setSearchTerms] = useState({
@@ -1392,6 +1392,27 @@ export default function AdminDashboard({ staff = [], departments = [], holidays 
                                                         )}
                                                     </td>
                                                     <td className="p-3.5 pr-6 text-right">
+                                                        {user.is_online && user.id !== auth?.user?.id && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    window.dispatchEvent(
+                                                                        new CustomEvent('rmph:open-chat', {
+                                                                            detail: {
+                                                                                id: user.id,
+                                                                                name: user.name,
+                                                                                department: user.department,
+                                                                                is_online: user.is_online,
+                                                                                last_seen_human: user.last_seen_human,
+                                                                            },
+                                                                        }),
+                                                                    )
+                                                                }
+                                                                className="text-emerald-700 hover:text-emerald-900 font-bold text-xs mr-4 transition-colors"
+                                                            >
+                                                                CHAT
+                                                            </button>
+                                                        )}
                                                         <button type="button" onClick={() => openEditModal(user)} className="text-teal-700 hover:text-teal-900 font-bold text-xs mr-4 transition-colors">EDIT</button>
                                                         <button type="button" onClick={() => handleDeleteUser(user.id, user.name)} className="text-rose-600 hover:text-rose-800 font-bold text-xs transition-colors disabled:opacity-50" disabled={user.department === 'ICT / Admin'}>DELETE</button>
                                                     </td>

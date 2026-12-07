@@ -1,3 +1,4 @@
+import StaffChatWidget from '@/Components/StaffChatWidget';
 import { Link, usePage } from '@inertiajs/react';
 
 export default function PortalLayout({ children }) {
@@ -103,6 +104,8 @@ export default function PortalLayout({ children }) {
             <main className="flex-1 flex overflow-hidden">
                 {children}
             </main>
+
+            <StaffChatWidget currentUser={auth?.user} />
         </div>
     );
 }

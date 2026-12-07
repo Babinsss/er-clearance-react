@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AdminController;
 use App\Http\Controllers\BillingController;
+use App\Http\Controllers\ChatController;
 use App\Http\Controllers\ClearanceController;
 use App\Http\Controllers\CreditPromissoryController;
 use App\Http\Controllers\DashboardPortalController;
@@ -77,6 +78,12 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('/credit-promissory/notes', [CreditPromissoryController::class, 'store'])->name('credit.notes.store');
     Route::put('/credit-promissory/notes/{id}', [CreditPromissoryController::class, 'update'])->name('credit.notes.update');
     Route::delete('/credit-promissory/notes/{id}', [CreditPromissoryController::class, 'destroy'])->name('credit.notes.destroy');
+
+    // --- STAFF CHAT ROUTES ---
+    Route::get('/chat/summary', [ChatController::class, 'summary'])->name('chat.summary');
+    Route::get('/chat/messages/{user}', [ChatController::class, 'messages'])->name('chat.messages');
+    Route::post('/chat/messages', [ChatController::class, 'store'])->name('chat.messages.store');
+    Route::post('/chat/messages/{user}/read', [ChatController::class, 'markRead'])->name('chat.messages.read');
 
 }); 
 

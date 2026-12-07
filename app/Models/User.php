@@ -54,4 +54,9 @@ class User extends Authenticatable
             'password' => 'hashed',
         ];
     }
+
+    public function isCurrentlyOnline(): bool
+    {
+        return (bool) ($this->is_online && $this->last_seen_at && $this->last_seen_at->gt(now()->subMinutes(5)));
+    }
 }
