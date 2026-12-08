@@ -99,6 +99,7 @@ class DischargeSlip extends Model
         $latest = self::query()
             ->where('slip_number', 'like', "{$prefix}%")
             ->orderByDesc('slip_number')
+            ->lockForUpdate()
             ->value('slip_number');
 
         $seq = 1;

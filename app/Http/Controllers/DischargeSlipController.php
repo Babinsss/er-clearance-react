@@ -7,7 +7,6 @@ use App\Models\DischargeSlip;
 use App\Models\DischargeSlipLog;
 use App\Models\User;
 use App\Services\DepartmentRoleResolver;
-use App\Services\DischargeExcelExporter;
 use App\Services\DischargeFormatters;
 use App\Services\DischargeIhomisService;
 use Carbon\Carbon;
@@ -15,7 +14,6 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -25,7 +23,6 @@ class DischargeSlipController extends Controller
 {
     public function __construct(
         private readonly DischargeIhomisService $ihomisService,
-        private readonly DischargeExcelExporter $excelExporter,
     ) {
     }
 
@@ -176,6 +173,22 @@ class DischargeSlipController extends Controller
             ], 422);
         }
 
+        $enccodeValue = filled($data['enccode'] ?? null) ? trim((string) $data['enccode']) : null;
+        if ($enccodeValue !== null) {
+            $existingSlip = DischargeSlip::query()
+                ->where('enccode', $enccodeValue)
+                ->where('status', '!=', DischargeSlip::STATUS_CANCELLED)
+                ->latest('id')
+                ->first();
+
+            if ($existingSlip) {
+                return response()->json([
+                    'slip' => $existingSlip->load(['billingUser:id,name', 'nurseUser:id,name', 'logs.user:id,name']),
+                    'message' => "An active Discharge Slip ({$existingSlip->slip_number}) already exists for this encounter.",
+                ], 422);
+            }
+        }
+
         $slip = DB::transaction(function () use ($data, $user, $targetStatus) {
             [, $paddedHosp] = DischargeFormatters::normalizeHospitalNumber($data['hospital_number'], 15);
             $hospNumber = $paddedHosp !== '' ? $paddedHosp : trim($data['hospital_number']);
@@ -301,57 +314,6 @@ class DischargeSlipController extends Controller
         return response()->json([
             'slip' => $dischargeSlip,
             'message' => "Updated Billing details for {$dischargeSlip->slip_number}.",
-        ]);
-    }
-
-    public function wardRelease(Request $request, DischargeSlip $dischargeSlip): JsonResponse
-    {
-        $user = $this->authorizeAccess($request);
-
-        if ($dischargeSlip->status !== DischargeSlip::STATUS_PENDING_WARD) {
-            return response()->json([
-                'message' => 'Only In Ward slips can be marked as Discharged.',
-            ], 422);
-        }
-
-        $validated = $request->validate([
-            'nurse_staff_name' => ['required', 'string', 'max:255'],
-            'ward_discharge_date' => ['required', 'date'],
-            'ward_discharge_time' => ['required', 'string', 'max:20'],
-            'disposition' => ['nullable', Rule::in(DischargeSlip::DISPOSITIONS)],
-        ]);
-
-        DB::transaction(function () use ($dischargeSlip, $validated, $user) {
-            $dischargeSlip->update([
-                'nurse_user_id' => $user->id,
-                'nurse_staff_name' => mb_strtoupper(trim($validated['nurse_staff_name'])),
-                'ward_discharge_date' => $validated['ward_discharge_date'],
-                'ward_discharge_time' => trim($validated['ward_discharge_time']),
-                'ward_released_at' => now(),
-                'disposition' => filled($validated['disposition'] ?? null)
-                    ? $validated['disposition']
-                    : $dischargeSlip->disposition,
-                'status' => DischargeSlip::STATUS_DISCHARGED,
-            ]);
-
-            DischargeSlipLog::create([
-                'discharge_slip_id' => $dischargeSlip->id,
-                'user_id' => $user->id,
-                'action' => 'ward_released',
-                'payload' => [
-                    'nurse_staff_name' => $dischargeSlip->nurse_staff_name,
-                    'ward_discharge_date' => $validated['ward_discharge_date'],
-                    'ward_discharge_time' => $validated['ward_discharge_time'],
-                ],
-                'created_at' => now(),
-            ]);
-        });
-
-        $dischargeSlip->load(['billingUser:id,name', 'nurseUser:id,name', 'logs.user:id,name']);
-
-        return response()->json([
-            'slip' => $dischargeSlip,
-            'message' => "{$dischargeSlip->slip_number} marked as Discharged (Ward Released).",
         ]);
     }
 
@@ -529,6 +491,27 @@ class DischargeSlipController extends Controller
 
                 return $created;
             });
+        } elseif ($slip->status === DischargeSlip::STATUS_DRAFT) {
+            DB::transaction(function () use ($slip, $user) {
+                $slip->update([
+                    'status' => DischargeSlip::STATUS_DISCHARGED,
+                    'billing_cleared_at' => $slip->billing_cleared_at ?? now(),
+                ]);
+
+                DischargeSlipLog::create([
+                    'discharge_slip_id' => $slip->id,
+                    'user_id' => $user->id,
+                    'action' => 'issued',
+                    'payload' => [
+                        'slip_number' => $slip->slip_number,
+                        'hospital_number' => $slip->hospital_number,
+                        'status' => DischargeSlip::STATUS_DISCHARGED,
+                        'quick_print' => true,
+                    ],
+                    'created_at' => now(),
+                ]);
+            });
+            $slip->refresh();
         }
 
         return Inertia::render('Billing/PrintDischargeSlip', [
@@ -720,40 +703,6 @@ class DischargeSlipController extends Controller
         ];
     }
 
-    public function exportXlsx(Request $request, DischargeSlip $dischargeSlip): Response
-    {
-        $this->authorizeAccess($request);
-
-        return $this->streamWorkbook($dischargeSlip->toArray());
-    }
-
-    public function exportPreviewXlsx(Request $request): Response
-    {
-        $this->authorizeAccess($request);
-
-        $validated = $request->validate([
-            'slip_number' => ['nullable', 'string', 'max:32'],
-            'hospital_number' => ['nullable', 'string', 'max:32'],
-            'patient_name' => ['nullable', 'string', 'max:255'],
-            'ward_room' => ['nullable', 'string', 'max:120'],
-            'slip_date' => ['nullable', 'string', 'max:32'],
-            'is_philhealth' => ['boolean'],
-            'is_non_philhealth' => ['boolean'],
-            'is_member_dependent' => ['boolean'],
-            'is_indigent' => ['boolean'],
-            'billing_staff_name' => ['nullable', 'string', 'max:255'],
-            'billing_discharge_staff_name' => ['nullable', 'string', 'max:255'],
-            'billing_discharge_date' => ['nullable', 'string', 'max:32'],
-            'billing_discharge_time' => ['nullable', 'string', 'max:20'],
-            'disposition' => ['nullable', Rule::in(DischargeSlip::DISPOSITIONS)],
-            'nurse_staff_name' => ['nullable', 'string', 'max:255'],
-            'ward_discharge_date' => ['nullable', 'string', 'max:32'],
-            'ward_discharge_time' => ['nullable', 'string', 'max:20'],
-        ]);
-
-        return $this->streamWorkbook($validated);
-    }
-
     /**
      * @return array<string, mixed>
      */
@@ -777,22 +726,6 @@ class DischargeSlipController extends Controller
             'ihomis_source' => ['nullable', 'string', 'in:mysql,clearance,manual'],
             'remarks' => ['nullable', 'string', 'max:1000'],
             'status' => ['nullable', 'string', Rule::in([DischargeSlip::STATUS_DRAFT, DischargeSlip::STATUS_DISCHARGED, DischargeSlip::STATUS_PENDING_WARD])],
-        ]);
-    }
-
-    /**
-     * @param  array<string, mixed>  $payload
-     */
-    private function streamWorkbook(array $payload): Response
-    {
-        $bytes = $this->excelExporter->buildWorkbook($payload, public_path('images'));
-
-        $safeHosp = preg_replace('/[^A-Za-z0-9_-]/', '', (string) ($payload['hospital_number'] ?? 'patient')) ?: 'patient';
-        $filename = "RMH_BCS_F01_{$safeHosp}.xlsx";
-
-        return response($bytes, 200, [
-            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            'Content-Disposition' => "attachment; filename=\"{$filename}\"",
         ]);
     }
 }

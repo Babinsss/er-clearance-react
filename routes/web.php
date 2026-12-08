@@ -59,13 +59,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/discharge-slips/quick-print', [DischargeSlipController::class, 'quickPrint'])->name('discharge-slips.quick-print');
     Route::get('/discharge-slips/report', [DischargeSlipController::class, 'report'])->name('discharge-slips.report');
     Route::post('/discharge-slips', [DischargeSlipController::class, 'store'])->name('discharge-slips.store');
-    Route::post('/discharge-slips/export-xlsx', [DischargeSlipController::class, 'exportPreviewXlsx'])->name('discharge-slips.export.preview');
     Route::patch('/discharge-slips/{dischargeSlip}/billing', [DischargeSlipController::class, 'updateBilling'])->name('discharge-slips.billing.update');
-    Route::patch('/discharge-slips/{dischargeSlip}/ward-release', [DischargeSlipController::class, 'wardRelease'])->name('discharge-slips.ward-release');
     Route::patch('/discharge-slips/{dischargeSlip}/cancel', [DischargeSlipController::class, 'cancel'])->name('discharge-slips.cancel');
     Route::delete('/discharge-slips/{dischargeSlip}', [DischargeSlipController::class, 'destroy'])->name('discharge-slips.destroy');
     Route::get('/discharge-slips/{dischargeSlip}/print', [DischargeSlipController::class, 'print'])->name('discharge-slips.print');
-    Route::get('/discharge-slips/{dischargeSlip}/export-xlsx', [DischargeSlipController::class, 'exportXlsx'])->name('discharge-slips.export');
 
     // --- CLEARANCE ROUTES ---
     Route::post('/transactions', [ClearanceController::class, 'storeTransaction'])->name('transactions.store');

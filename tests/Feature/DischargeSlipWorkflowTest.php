@@ -274,7 +274,7 @@ class DischargeSlipWorkflowTest extends TestCase
             ->assertJsonPath('admitted_clearances.0.enccode', 'ADM000000000999001');
     }
 
-    public function test_full_discharge_slip_lifecycle_draft_issue_void_print_and_xlsx(): void
+    public function test_full_discharge_slip_lifecycle_draft_issue_void_and_print(): void
     {
         Carbon::setTestNow(Carbon::create(2026, 12, 8, 13, 24, 0, 'Asia/Manila'));
         $pilot = $this->createBillingPilotUser();
@@ -363,7 +363,7 @@ class DischargeSlipWorkflowTest extends TestCase
         $this->assertSame('BILLING STAFF', $erSlip->billing_discharge_staff_name);
         $this->assertSame('13:24', $erSlip->billing_discharge_time);
 
-        // 5. Print Inertia page & .xlsx Export
+        // 5. Print Inertia page & reject duplicate active slip for the same encounter
         $this->actingAs($pilot)
             ->get("/discharge-slips/{$erSlip->id}/print?layout=2up")
             ->assertOk()
@@ -373,10 +373,19 @@ class DischargeSlipWorkflowTest extends TestCase
                 ->where('slip.slip_number', 'BCS-2026-00002')
             );
 
-        $xlsxRes = $this->actingAs($pilot)
-            ->get("/discharge-slips/{$erSlip->id}/export-xlsx")
-            ->assertOk();
-        $this->assertStringStartsWith('PK', (string) $xlsxRes->getContent());
+        $this->actingAs($pilot)
+            ->postJson('/discharge-slips', [
+                'hospital_number' => '131506',
+                'enccode' => 'ER000000000131506',
+                'patient_name' => 'JEE ANTONETTE B. JOSEPH',
+                'ward_room' => 'EMERGENCY ROOM',
+                'slip_date' => '2026-12-08',
+                'is_philhealth' => true,
+                'is_non_philhealth' => false,
+                'billing_staff_name' => 'BILLING STAFF',
+                'status' => DischargeSlip::STATUS_DISCHARGED,
+            ])
+            ->assertStatus(422);
 
         // 6. Void ER slip (and verify already-voided slip returns 422)
         $this->actingAs($pilot)
@@ -386,6 +395,21 @@ class DischargeSlipWorkflowTest extends TestCase
             ->assertOk();
 
         $this->assertSame(DischargeSlip::STATUS_CANCELLED, $erSlip->fresh()->status);
+
+        // Once voided, a fresh slip for the same encounter can be issued
+        $this->actingAs($pilot)
+            ->postJson('/discharge-slips', [
+                'hospital_number' => '131506',
+                'enccode' => 'ER000000000131506',
+                'patient_name' => 'JEE ANTONETTE B. JOSEPH',
+                'ward_room' => 'EMERGENCY ROOM',
+                'slip_date' => '2026-12-08',
+                'is_philhealth' => true,
+                'is_non_philhealth' => false,
+                'billing_staff_name' => 'BILLING STAFF',
+                'status' => DischargeSlip::STATUS_DISCHARGED,
+            ])
+            ->assertCreated();
 
         $this->actingAs($pilot)
             ->patchJson("/discharge-slips/{$erSlip->id}/cancel", [
@@ -490,6 +514,34 @@ class DischargeSlipWorkflowTest extends TestCase
             );
 
         $this->assertSame('Cleared', $admTx->fresh()->overall_status);
+
+        // Quick-print promotes an existing draft slip to Discharged so it appears in Discharge Reports
+        $draftForQuickPrint = DischargeSlip::create([
+            'slip_number' => DischargeSlip::nextSlipNumber(),
+            'hospital_number' => '000000000131599',
+            'enccode' => 'ENC-DRAFT-QP',
+            'patient_name' => 'DRAFT, QUICK PRINT',
+            'ward_room' => 'OB Ward',
+            'slip_date' => '2026-12-08',
+            'is_philhealth' => true,
+            'is_non_philhealth' => false,
+            'billing_user_id' => $pilot->id,
+            'billing_staff_name' => 'BILLING STAFF',
+            'disposition' => 'IMPROVED',
+            'status' => DischargeSlip::STATUS_DRAFT,
+        ]);
+
+        $this->actingAs($pilot)
+            ->get('/discharge-slips/quick-print?enccode=ENC-DRAFT-QP&autoprint=1')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Billing/PrintDischargeSlip')
+                ->where('slip.id', $draftForQuickPrint->id)
+                ->where('slip.status', DischargeSlip::STATUS_DISCHARGED)
+            );
+
+        $this->assertSame(DischargeSlip::STATUS_DISCHARGED, $draftForQuickPrint->fresh()->status);
+        $this->assertNotNull($draftForQuickPrint->fresh()->billing_cleared_at);
     }
 
     public function test_slip_masterlist_period_filters_and_printable_report_for_today_7days_and_monthly(): void

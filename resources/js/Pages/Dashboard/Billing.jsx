@@ -2011,7 +2011,7 @@ export default function Billing({
                     )}
 
                     {/* ========================================================================= */}
-                    {/* TAB 7: DISCHARGE SLIP (RMH-BCS-F01, PILOT FOR billing@gmail.com)          */}
+                    {/* TAB 7: DISCHARGE SLIP (RMH-BCS-F01)                                       */}
                     {/* ========================================================================= */}
                     {activeTab === 'discharge_slip' && canAccessDischargeSlips && (
                         <DischargeSlipPanel liveSyncTick={liveSyncTick} />

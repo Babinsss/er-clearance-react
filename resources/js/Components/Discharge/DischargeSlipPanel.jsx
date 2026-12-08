@@ -41,7 +41,6 @@ const ACTION_LABELS = {
     issued: 'Issued',
     draft_created: 'Drafted',
     billing_updated: 'Updated',
-    ward_released: 'Discharged',
     cancelled: 'Voided',
 };
 
@@ -66,9 +65,6 @@ function makeBlankForm(user) {
         billing_discharge_date: '',
         billing_discharge_time: '',
         disposition: '',
-        nurse_staff_name: '',
-        ward_discharge_date: '',
-        ward_discharge_time: '',
         status: 'new',
         ihomis_source: 'manual',
         remarks: '',
@@ -99,9 +95,6 @@ function slipToForm(slip, user) {
         billing_discharge_date: (slip.billing_discharge_date || '').slice(0, 10),
         billing_discharge_time: slip.billing_discharge_time || '',
         disposition: slip.disposition || '',
-        nurse_staff_name: slip.nurse_staff_name || '',
-        ward_discharge_date: (slip.ward_discharge_date || '').slice(0, 10),
-        ward_discharge_time: slip.ward_discharge_time || '',
         status: slip.status || 'discharged',
         ihomis_source: slip.ihomis_source || 'manual',
         remarks: slip.remarks || '',
