@@ -1,0 +1,318 @@
+/* Official Print-Accurate RMH-BCS-F01 Discharge Slip */
+.bcs-slip-sheet {
+  width: 8in;
+  background: #ffffff;
+  color: #000000;
+  padding: 0.22in 0.28in;
+  border: 1px solid #cbd5e1;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+  font-family: "Times New Roman", Georgia, serif;
+  font-size: 10pt;
+  line-height: 1.28;
+}
+
+.rmph-header {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 5px;
+}
+
+.rmph-header td {
+  border: 1.2px solid #000;
+  padding: 2px 6px;
+  vertical-align: middle;
+}
+
+.rmph-header .logo-cell {
+  width: 66px;
+  text-align: center;
+  padding: 3px;
+}
+
+.rmph-header .logo-cell img {
+  width: 50px;
+  height: 50px;
+  object-fit: contain;
+  display: block;
+  margin: 0 auto;
+}
+
+.rmph-header .title-cell {
+  padding: 0;
+}
+
+.title-top {
+  font-size: 8.5pt;
+  padding: 2px 6px 0;
+  text-align: left;
+}
+
+.title-main {
+  font-size: 12.5pt;
+  font-weight: 700;
+  text-align: center;
+  padding: 4px 8px 5px;
+  letter-spacing: 0.02em;
+}
+
+.title-docno {
+  border-top: 1.2px solid #000;
+  padding: 2px 6px;
+  font-size: 9pt;
+}
+
+.rev-cell {
+  width: 58px;
+  text-align: center;
+  font-weight: 700;
+  font-size: 9.5pt;
+}
+
+.philhealth-cell {
+  width: 78px;
+  text-align: center;
+  padding: 3px;
+}
+
+.philhealth-cell img {
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+  display: block;
+  margin: 0 auto;
+}
+
+.philhealth-badge {
+  font-size: 6.2pt;
+  font-weight: 700;
+  line-height: 1.1;
+  margin-top: 2px;
+}
+
+.bcs-body-box {
+  border: 1.2px solid #000;
+}
+
+.bcs-top-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 10px 2px;
+}
+
+.bcs-slip-ref {
+  font-size: 8pt;
+  color: #334155;
+}
+
+.bcs-date-line {
+  font-size: 10pt;
+}
+
+.bcs-to-heading {
+  font-weight: 700;
+  font-size: 10pt;
+  padding: 2px 10px 2px;
+}
+
+.bcs-release-sentence {
+  margin: 0;
+  padding: 2px 10px 8px;
+  font-size: 10pt;
+  line-height: 1.45;
+}
+
+.bcs-indent {
+  display: inline-block;
+  padding-left: 22px;
+}
+
+.bcs-underline {
+  display: inline-block;
+  border-bottom: 1px solid #000;
+  font-weight: 700;
+  text-align: center;
+  min-height: 1.15em;
+  vertical-align: baseline;
+  padding: 0 4px;
+}
+
+.bcs-underline-date { min-width: 115px; }
+.bcs-underline-patient { min-width: 240px; }
+.bcs-underline-hosp { min-width: 135px; }
+.bcs-underline-sm { min-width: 105px; }
+.bcs-underline-md { min-width: 165px; }
+
+.bcs-membership-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  padding: 2px 10px 8px;
+  gap: 16px;
+}
+
+.bcs-section-label {
+  font-weight: 700;
+  font-size: 9.5pt;
+  margin-bottom: 3px;
+}
+
+.bcs-membership-grid {
+  display: grid;
+  grid-template-columns: auto auto;
+  column-gap: 28px;
+  row-gap: 3px;
+  padding-left: 24px;
+}
+
+.bcs-check-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 9.2pt;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.bcs-checkbox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 11px;
+  border: 1px solid #000;
+  font-size: 9pt;
+  line-height: 1;
+  font-weight: 700;
+}
+
+.bcs-billing-top-sig {
+  width: 220px;
+  text-align: center;
+  padding-right: 6px;
+}
+
+.bcs-sig-value {
+  border-bottom: 1px solid #000;
+  min-height: 18px;
+  font-weight: 700;
+  font-size: 9.5pt;
+  padding: 0 4px;
+}
+
+.bcs-sig-caption {
+  font-size: 8.5pt;
+  font-style: italic;
+  line-height: 1.18;
+  margin-top: 2px;
+}
+
+.bcs-bottom-grid {
+  width: 100%;
+  border-collapse: collapse;
+  border-top: 1.2px solid #000;
+}
+
+.bcs-bottom-grid td {
+  border-right: 1.2px solid #000;
+  padding: 5px 8px 6px;
+  vertical-align: top;
+}
+
+.bcs-bottom-grid td:last-child {
+  border-right: none;
+}
+
+.bcs-col-disposition { width: 27%; }
+.bcs-col-nurse { width: 35%; }
+.bcs-col-billing { width: 38%; }
+
+.bcs-disposition-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-left: 16px;
+  margin-top: 5px;
+}
+
+.bcs-col-heading {
+  font-weight: 700;
+  font-style: italic;
+  font-size: 9pt;
+  margin-bottom: 6px;
+}
+
+.bcs-field-line {
+  font-size: 9pt;
+  margin-bottom: 4px;
+}
+
+.bcs-col-sig {
+  margin-top: 18px;
+  text-align: center;
+  padding: 0 10px;
+}
+
+.bcs-cut-divider {
+  width: 100%;
+  max-width: 8in;
+  border-top: 1.5px dashed #64748b;
+  text-align: center;
+  line-height: 0.1em;
+  margin: 14px auto;
+}
+
+.bcs-cut-divider span {
+  background: #f1f5f9;
+  padding: 0 10px;
+  font-size: 8pt;
+  color: #334155;
+}
+
+.bcs-preview-stage .bcs-slip-sheet {
+  zoom: var(--preview-zoom, 0.72);
+  margin: 0 auto;
+}
+
+@media print {
+  .no-print { display: none !important; }
+
+  .bcs-preview-stage .bcs-slip-sheet,
+  .bcs-preview-cut-divider {
+    zoom: 1 !important;
+  }
+
+  html, body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .bcs-print-stage {
+    display: block !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+  }
+
+  .bcs-slip-sheet {
+    border: none !important;
+    box-shadow: none !important;
+    margin: 0 !important;
+    padding: 0.08in 0.14in !important;
+    width: 100% !important;
+    max-width: none !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .bcs-cut-divider {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 8px 0 !important;
+  }
+
+  .bcs-cut-divider span {
+    background: #ffffff !important;
+  }
+}

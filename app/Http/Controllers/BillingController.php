@@ -504,6 +504,7 @@ class BillingController extends Controller
             'archivePerPage' => $perPage,
             'canGenerateReports' => $this->canAccessRoutedReports($request->user()),
             'canViewMayGoHome' => $this->canAccessMayGoHome($request->user()),
+            'canAccessDischargeSlips' => DischargeSlipController::canAccess($request->user()),
             'isBillingHead' => $this->isStrictBillingHead($request->user()),
             'isBillingStaff' => $this->isBillingStaff($request->user()),
             'isQmoUser' => $isQmoUser,

@@ -5,6 +5,7 @@ import Modal from '@/Components/Modal';
 import ConfirmDialog from '@/Components/ConfirmDialog';
 import BillingReportsPanel from '@/Components/BillingReportsPanel';
 import HeadBillingMayGoHomePanel from '@/Components/HeadBillingMayGoHomePanel';
+import DischargeSlipPanel from '@/Components/Discharge/DischargeSlipPanel';
 
 export default function Billing({ 
     clearedPatients = [], 
@@ -19,6 +20,7 @@ export default function Billing({
     archiveSearch = '', 
     canGenerateReports = false,
     canViewMayGoHome = true,
+    canAccessDischargeSlips = false,
     isBillingHead = false,
     isBillingStaff = false,
     isQmoUser = false,
@@ -47,6 +49,9 @@ export default function Billing({
     const [isClearingCac, setIsClearingCac] = useState(false);
     const [cacToast, setCacToast] = useState(null);
     const [cacSearch, setCacSearch] = useState('');
+    const [printingDischargeTarget, setPrintingDischargeTarget] = useState(null);
+    const [dischargePrintSequence, setDischargePrintSequence] = useState(0);
+    const [isPreparingDischargePrint, setIsPreparingDischargePrint] = useState(false);
 
     const pendingCacPatients = useMemo(() => {
         return routedPatients
@@ -410,6 +415,30 @@ export default function Billing({
         }
     };
 
+    const handleQuickPrintDischargeSlip = (patient) => {
+        if (isPreparingDischargePrint) return;
+        setIsPreparingDischargePrint(true);
+        setPrintingDischargeTarget({
+            enccode: patient.enccode,
+            hospital_number: patient.hospital_number,
+        });
+        setDischargePrintSequence((n) => n + 1);
+    };
+
+    useEffect(() => {
+        if (!isPreparingDischargePrint) return undefined;
+        const fallback = setTimeout(() => setIsPreparingDischargePrint(false), 1800);
+        return () => clearTimeout(fallback);
+    }, [isPreparingDischargePrint, dischargePrintSequence]);
+
+    useEffect(() => {
+        if (activeTab !== 'ready' && activeTab !== 'archived') {
+            setPrintingEncounter(null);
+            setPrintingDischargeTarget(null);
+            setIsPreparingDischargePrint(false);
+        }
+    }, [activeTab]);
+
     const handleConfirmArchive = (enccode) => {
         setArchiveError(null);
         setArchivingEncounter(enccode);
@@ -542,25 +571,49 @@ export default function Billing({
                             </button>
                         </>
                     ) : (
+                        <>
+                            <button
+                                type="button"
+                                onClick={() => handleOpenPrint(patient.enccode)}
+                                disabled={archivingEncounter === patient.enccode}
+                                className="inline-flex justify-center items-center px-4 py-2.5 rounded-lg text-sm font-bold transition-all shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 w-full xl:w-auto bg-teal-600 text-white hover:bg-teal-700 hover:shadow-md disabled:opacity-50 disabled:cursor-not-allowed"
+                            >
+                                <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"></path></svg>
+                                <span>Print F07</span>
+                            </button>
+                            {canAccessDischargeSlips && (
+                                <button
+                                    type="button"
+                                    disabled={isPreparingDischargePrint}
+                                    onClick={() => handleQuickPrintDischargeSlip(patient)}
+                                    className="inline-flex justify-center items-center px-3 py-2.5 rounded-lg text-xs font-bold border border-teal-300 bg-teal-50 text-teal-800 hover:bg-teal-100 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                                >
+                                    {isPreparingDischargePrint && printingDischargeTarget?.enccode === patient.enccode ? 'Preparing...' : 'Discharge Slip'}
+                                </button>
+                            )}
+                        </>
+                    )
+                ) : (
+                    <>
                         <button
                             type="button"
                             onClick={() => handleOpenPrint(patient.enccode)}
-                            disabled={archivingEncounter === patient.enccode}
-                            className="inline-flex justify-center items-center px-4 py-2.5 rounded-lg text-sm font-bold transition-all shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 w-full xl:w-auto bg-teal-600 text-white hover:bg-teal-700 hover:shadow-md disabled:opacity-50 disabled:cursor-not-allowed"
+                            className="inline-flex justify-center items-center px-4 py-2.5 rounded-lg text-sm font-bold transition-all shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-600 focus-visible:ring-offset-1 w-full xl:w-auto bg-slate-700 text-white hover:bg-slate-800 hover:shadow-md"
                         >
-                            <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"></path></svg>
-                            <span>Print F07</span>
+                            <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
+                            <span>Reprint</span>
                         </button>
-                    )
-                ) : (
-                    <button
-                        type="button"
-                        onClick={() => handleOpenPrint(patient.enccode)}
-                        className="inline-flex justify-center items-center px-4 py-2.5 rounded-lg text-sm font-bold transition-all shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-600 focus-visible:ring-offset-1 w-full xl:w-auto bg-slate-700 text-white hover:bg-slate-800 hover:shadow-md"
-                    >
-                        <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
-                        <span>Reprint</span>
-                    </button>
+                        {canAccessDischargeSlips && (
+                            <button
+                                type="button"
+                                disabled={isPreparingDischargePrint}
+                                onClick={() => handleQuickPrintDischargeSlip(patient)}
+                                className="inline-flex justify-center items-center px-3 py-2.5 rounded-lg text-xs font-bold border border-teal-300 bg-teal-50 text-teal-800 hover:bg-teal-100 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                            >
+                                {isPreparingDischargePrint && printingDischargeTarget?.enccode === patient.enccode ? 'Preparing...' : 'Discharge Slip'}
+                            </button>
+                        )}
+                    </>
                 )}
             </div>
         </div>
@@ -693,6 +746,28 @@ export default function Billing({
                             </button>
                         )}
 
+                        {canGenerateReports && canAccessDischargeSlips && (
+                            <button
+                                type="button"
+                                onClick={() => setActiveTab('discharge_reports')}
+                                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-colors border ${
+                                    activeTab === 'discharge_reports'
+                                        ? 'bg-teal-50 text-teal-900 border-teal-200 shadow-sm'
+                                        : 'text-slate-600 hover:bg-slate-50 border-transparent'
+                                }`}
+                            >
+                                <div className="flex items-center space-x-2.5">
+                                    <span className={`p-1.5 rounded-lg ${activeTab === 'discharge_reports' ? 'bg-teal-600 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"></path></svg>
+                                    </span>
+                                    <span>Discharge Reports</span>
+                                </div>
+                                <span className="text-[11px] px-1.5 py-0.5 rounded bg-teal-100 text-teal-800 font-bold uppercase">
+                                    F01
+                                </span>
+                            </button>
+                        )}
+
                         {canViewMayGoHome && (
                             <button
                                 type="button"
@@ -716,6 +791,28 @@ export default function Billing({
                                         {mghLiveCount}
                                     </span>
                                 )}
+                            </button>
+                        )}
+
+                        {canAccessDischargeSlips && (
+                            <button
+                                type="button"
+                                onClick={() => setActiveTab('discharge_slip')}
+                                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-colors border ${
+                                    activeTab === 'discharge_slip'
+                                        ? 'bg-teal-50 text-teal-900 border-teal-200 shadow-sm'
+                                        : 'text-slate-600 hover:bg-slate-50 border-transparent'
+                                }`}
+                            >
+                                <div className="flex items-center space-x-2.5">
+                                    <span className={`p-1.5 rounded-lg ${activeTab === 'discharge_slip' ? 'bg-teal-600 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+                                    </span>
+                                    <span>Discharge Slip</span>
+                                </div>
+                                <span className="text-[11px] px-1.5 py-0.5 rounded bg-teal-100 text-teal-800 font-bold uppercase">
+                                    F01
+                                </span>
                             </button>
                         )}
 
@@ -1607,6 +1704,16 @@ export default function Billing({
                                     <iframe 
                                         key={`${printingEncounter}-${printSequence}`}
                                         src={`/print-clearance/document?enccode=${encodeURIComponent(printingEncounter)}`} 
+                                        onLoad={(e) => {
+                                            const frameWin = e.currentTarget?.contentWindow;
+                                            try {
+                                                frameWin?.addEventListener('afterprint', () => {
+                                                    setPrintingEncounter(null);
+                                                }, { once: true });
+                                            } catch {
+                                                // Ignore cross-origin frame access errors
+                                            }
+                                        }}
                                         style={{ 
                                             position: 'fixed', 
                                             top: '-10000px', 
@@ -1616,6 +1723,33 @@ export default function Billing({
                                             border: 'none'
                                         }}
                                         title="F07 Print Frame"
+                                    />
+                                )}
+                                {canAccessDischargeSlips && printingDischargeTarget && (
+                                    <iframe
+                                        key={`discharge-${printingDischargeTarget.enccode}-${dischargePrintSequence}`}
+                                        src={`/discharge-slips/quick-print?enccode=${encodeURIComponent(printingDischargeTarget.enccode)}&hospital_number=${encodeURIComponent(printingDischargeTarget.hospital_number || '')}&autoprint=1`}
+                                        onLoad={(e) => {
+                                            const frameWin = e.currentTarget?.contentWindow;
+                                            try {
+                                                frameWin?.addEventListener('afterprint', () => {
+                                                    setPrintingDischargeTarget(null);
+                                                    setIsPreparingDischargePrint(false);
+                                                }, { once: true });
+                                            } catch {
+                                                // Ignore cross-origin frame access errors
+                                            }
+                                            setTimeout(() => setIsPreparingDischargePrint(false), 700);
+                                        }}
+                                        style={{
+                                            position: 'fixed',
+                                            top: '-10000px',
+                                            left: '-10000px',
+                                            width: '8.5in',
+                                            height: '11in',
+                                            border: 'none',
+                                        }}
+                                        title="Discharge Slip Print Frame"
                                     />
                                 )}
                             </div>
@@ -1720,6 +1854,13 @@ export default function Billing({
                     {/* ========================================================================= */}
                     {activeTab === 'reports' && canGenerateReports && (
                         <BillingReportsPanel liveSyncTick={liveSyncTick} />
+                    )}
+
+                    {/* ========================================================================= */}
+                    {/* TAB 4B: DISCHARGE SLIP REPORTS (HEAD OF BILLING / ICT ADMIN)              */}
+                    {/* ========================================================================= */}
+                    {activeTab === 'discharge_reports' && canGenerateReports && canAccessDischargeSlips && (
+                        <DischargeSlipPanel initialSubView="masterlist" mode="reports" liveSyncTick={liveSyncTick} />
                     )}
 
                     {/* ========================================================================= */}
@@ -1867,6 +2008,13 @@ export default function Billing({
                                 )}
                             </div>
                         </div>
+                    )}
+
+                    {/* ========================================================================= */}
+                    {/* TAB 7: DISCHARGE SLIP (RMH-BCS-F01, PILOT FOR billing@gmail.com)          */}
+                    {/* ========================================================================= */}
+                    {activeTab === 'discharge_slip' && canAccessDischargeSlips && (
+                        <DischargeSlipPanel liveSyncTick={liveSyncTick} />
                     )}
 
                 </div>

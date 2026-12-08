@@ -261,6 +261,7 @@ export default function BillingReportsPanel({ liveSyncTick = 0 }) {
     const csvUrl = `/billing/reports/csv?${queryStr}`;
 
     const handlePrintReport = () => {
+        if (isPreparingPrint) return;
         const nextSeq = printSeq + 1;
         setPrintSeq(nextSeq);
         setIsPreparingPrint(true);
@@ -1081,7 +1082,16 @@ export default function BillingReportsPanel({ liveSyncTick = 0 }) {
                 <iframe
                     key={printJob.key}
                     src={printJob.url}
-                    onLoad={() => {
+                    onLoad={(e) => {
+                        const frameWin = e.currentTarget?.contentWindow;
+                        try {
+                            frameWin?.addEventListener('afterprint', () => {
+                                setPrintJob(null);
+                                setIsPreparingPrint(false);
+                            }, { once: true });
+                        } catch {
+                            // Ignore cross-origin frame access errors
+                        }
                         setTimeout(() => setIsPreparingPrint(false), 700);
                     }}
                     style={{

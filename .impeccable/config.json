@@ -1,3 +1,15 @@
 {
-  "buildPath": "code"
+  "buildPath": "code",
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "design-system-font",
+        "value": "times new roman",
+        "createdAt": "2026-12-08T06:12:00.675Z",
+        "reason": "Official RMH-BCS-F01 print form uses Times New Roman to match hospital paper template and rmph-discharge-management"
+      }
+    ]
+  }
 }

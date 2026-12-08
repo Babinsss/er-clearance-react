@@ -6,6 +6,7 @@ use App\Http\Controllers\ChatController;
 use App\Http\Controllers\ClearanceController;
 use App\Http\Controllers\CreditPromissoryController;
 use App\Http\Controllers\DashboardPortalController;
+use App\Http\Controllers\DischargeSlipController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\SupervisorController;
 use Illuminate\Support\Facades\Route;
@@ -50,6 +51,21 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/billing/reports/csv', [BillingController::class, 'exportRoutedReportsCsv'])->name('billing.reports.csv');
     Route::get('/billing/may-go-home', [BillingController::class, 'mayGoHomePatients'])->name('billing.may-go-home');
     Route::post('/billing/clear-credit', [BillingController::class, 'clearCreditOffHours'])->name('billing.clear-credit');
+
+    // --- DISCHARGE SLIPS (RMH-BCS-F01) ---
+    Route::get('/discharge-slips', [DischargeSlipController::class, 'index'])->name('discharge-slips.index');
+    Route::get('/discharge-slips/quick-picks', [DischargeSlipController::class, 'quickPicks'])->name('discharge-slips.quick-picks');
+    Route::get('/discharge-slips/lookup', [DischargeSlipController::class, 'lookup'])->name('discharge-slips.lookup');
+    Route::get('/discharge-slips/quick-print', [DischargeSlipController::class, 'quickPrint'])->name('discharge-slips.quick-print');
+    Route::get('/discharge-slips/report', [DischargeSlipController::class, 'report'])->name('discharge-slips.report');
+    Route::post('/discharge-slips', [DischargeSlipController::class, 'store'])->name('discharge-slips.store');
+    Route::post('/discharge-slips/export-xlsx', [DischargeSlipController::class, 'exportPreviewXlsx'])->name('discharge-slips.export.preview');
+    Route::patch('/discharge-slips/{dischargeSlip}/billing', [DischargeSlipController::class, 'updateBilling'])->name('discharge-slips.billing.update');
+    Route::patch('/discharge-slips/{dischargeSlip}/ward-release', [DischargeSlipController::class, 'wardRelease'])->name('discharge-slips.ward-release');
+    Route::patch('/discharge-slips/{dischargeSlip}/cancel', [DischargeSlipController::class, 'cancel'])->name('discharge-slips.cancel');
+    Route::delete('/discharge-slips/{dischargeSlip}', [DischargeSlipController::class, 'destroy'])->name('discharge-slips.destroy');
+    Route::get('/discharge-slips/{dischargeSlip}/print', [DischargeSlipController::class, 'print'])->name('discharge-slips.print');
+    Route::get('/discharge-slips/{dischargeSlip}/export-xlsx', [DischargeSlipController::class, 'exportXlsx'])->name('discharge-slips.export');
 
     // --- CLEARANCE ROUTES ---
     Route::post('/transactions', [ClearanceController::class, 'storeTransaction'])->name('transactions.store');

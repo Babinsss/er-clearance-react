@@ -5,6 +5,7 @@ import TurnaroundChart from '@/Components/TurnaroundChart'; // <-- IMPORTED CHAR
 import Modal from '@/Components/Modal';
 import ConfirmDialog from '@/Components/ConfirmDialog';
 import EditTransactionModal from '@/Components/EditTransactionModal';
+import DischargeSlipPanel from '@/Components/Discharge/DischargeSlipPanel';
 import { formatArrivalInputValue } from '@/utils/clearanceRouting';
 
 const MONTH_OPTIONS = [
@@ -163,7 +164,7 @@ export default function AdminDashboard({ auth, staff = [], departments = [], hol
             if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) {
                 return;
             }
-            if (activeTab !== 'analytics') {
+            if (activeTab !== 'analytics' && activeTab !== 'discharge_slips') {
                 event.preventDefault();
                 searchInputRef.current?.focus();
             }
@@ -728,6 +729,20 @@ export default function AdminDashboard({ auth, staff = [], departments = [], hol
 
                         <button
                             type="button"
+                            onClick={() => setActiveTab('discharge_slips')}
+                            className={`w-full flex items-center justify-between px-4 py-3 rounded-lg text-sm font-bold transition-colors border ${activeTab === 'discharge_slips' ? 'bg-teal-500/20 text-teal-300 border-teal-400/30' : 'text-slate-300 hover:text-white hover:bg-slate-800 border-transparent'}`}
+                        >
+                            <div className="flex items-center space-x-3">
+                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+                                <span>Discharge Slips</span>
+                            </div>
+                            <span className="bg-teal-500/20 text-teal-300 border border-teal-500/30 text-[11px] px-1.5 py-0.5 rounded font-mono font-bold uppercase">
+                                F01
+                            </span>
+                        </button>
+
+                        <button
+                            type="button"
                             onClick={() => setActiveTab('staff')}
                             className={`w-full flex items-center justify-between px-4 py-3 rounded-lg text-sm font-bold transition-colors border ${activeTab === 'staff' ? 'bg-teal-500/20 text-teal-300 border-teal-400/30' : 'text-slate-300 hover:text-white hover:bg-slate-800 border-transparent'}`}
                         >
@@ -772,6 +787,10 @@ export default function AdminDashboard({ auth, staff = [], departments = [], hol
 
                 {/* MAIN CONTENT */}
                 <div className="flex-1 bg-white rounded-xl shadow-sm border border-slate-200 flex flex-col overflow-hidden">
+                    {activeTab === 'discharge_slips' ? (
+                        <DischargeSlipPanel initialSubView="masterlist" mode="admin" canDelete={true} />
+                    ) : (
+                    <>
                     <div className="px-6 py-5 border-b border-slate-200 bg-slate-50 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 shrink-0">
                         <div>
                             <h3 className="text-lg font-bold text-slate-800">
@@ -1562,6 +1581,8 @@ export default function AdminDashboard({ auth, staff = [], departments = [], hol
                             </table>
                         )}
                     </div>
+                    </>
+                    )}
                 </div>
             </div>
 
