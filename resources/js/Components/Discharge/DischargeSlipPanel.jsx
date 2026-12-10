@@ -1,14 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePage } from '@inertiajs/react';
 import axios from 'axios';
 import ConfirmDialog from '@/Components/ConfirmDialog';
 import Modal from '@/Components/Modal';
 import FormBcsF01 from '@/Components/Discharge/FormBcsF01';
+import FormBcsF02 from '@/Components/Discharge/FormBcsF02';
 import { isErWard } from '@/utils/clearanceRouting';
 import {
     formatLogTimestamp,
     formatSlipDate,
-    formatTime12Hour,
     mapDispositionLabel,
     nowTimeHm,
     todayIso,
@@ -46,11 +46,12 @@ const ACTION_LABELS = {
 
 const DISPOSITION_OPTIONS = ['IMPROVED', 'HAMA', 'TRANSFERRED', 'DIED', 'ABSCONDED'];
 
-function makeBlankForm(user) {
+function makeBlankForm(user, formType = 'F01') {
     const staffName = (user?.name || '').toUpperCase();
     return {
         id: null,
         slip_number: '',
+        form_type: formType,
         hospital_number: '',
         enccode: '',
         patient_name: '',
@@ -64,7 +65,7 @@ function makeBlankForm(user) {
         billing_discharge_staff_name: '',
         billing_discharge_date: '',
         billing_discharge_time: '',
-        disposition: '',
+        disposition: formType === 'F02' ? 'DIED' : '',
         status: 'new',
         ihomis_source: 'manual',
         remarks: '',
@@ -81,6 +82,7 @@ function slipToForm(slip, user) {
     return {
         id: slip.id,
         slip_number: slip.slip_number || '',
+        form_type: slip.form_type || 'F01',
         hospital_number: slip.hospital_number || '',
         enccode: slip.enccode || '',
         patient_name: slip.patient_name || '',
@@ -148,6 +150,7 @@ export default function DischargeSlipPanel({
         philhealth: 'all',
         disposition: 'all',
         ward: 'all',
+        form_type: 'all',
         page: 1,
         per_page: 50,
     });
@@ -192,11 +195,11 @@ export default function DischargeSlipPanel({
         return () => observer.disconnect();
     }, [subView]);
 
-    const showToast = useCallback((text, isError = false, slipId = null) => {
+    const showToast = useCallback((text, isError = false, slipId = null, slipFormType = 'F01') => {
         if (toastTimerRef.current) {
             clearTimeout(toastTimerRef.current);
         }
-        setToast({ text, isError, slipId });
+        setToast({ text, isError, slipId, slipFormType });
         toastTimerRef.current = setTimeout(() => setToast(null), isError ? 5000 : 4500);
     }, []);
 
@@ -276,12 +279,16 @@ export default function DischargeSlipPanel({
         return () => clearTimeout(timer);
     }, [searchInput]);
 
-    const issuedEnccodes = useMemo(
-        () => new Set(slips.filter((s) => s.status !== 'cancelled' && s.enccode).map((s) => s.enccode)),
-        [slips],
-    );
-
     const isErPatient = useMemo(() => isErWard(form.ward_room), [form.ward_room]);
+    const isCadaverForm = (form.form_type || 'F01') === 'F02';
+    const issuedEnccodes = useMemo(
+        () => new Set(
+            slips
+                .filter((s) => s.status !== 'cancelled' && s.enccode && (s.form_type || 'F01') === (form.form_type || 'F01'))
+                .map((s) => s.enccode),
+        ),
+        [slips, form.form_type],
+    );
 
     const updateFormField = (patch) => {
         setForm((prev) => {
@@ -426,7 +433,7 @@ export default function DischargeSlipPanel({
     }, [applyEncounter, lookupQuery, showToast]);
 
     const handleSaveBilling = async (targetStatus) => {
-        if (targetStatus === 'discharged' && !form.is_philhealth && !form.is_non_philhealth) {
+        if (!isCadaverForm && targetStatus === 'discharged' && !form.is_philhealth && !form.is_non_philhealth) {
             showToast('Pull a patient from iHOMIS or Clearance first so PhilHealth membership is verified.', true);
             lookupInputRef.current?.focus();
             return;
@@ -435,6 +442,7 @@ export default function DischargeSlipPanel({
         setIsSubmitting(true);
 
         const payload = {
+            form_type: form.form_type || 'F01',
             hospital_number: form.hospital_number,
             enccode: form.enccode || null,
             patient_name: form.patient_name,
@@ -448,7 +456,7 @@ export default function DischargeSlipPanel({
             billing_discharge_staff_name: form.billing_discharge_staff_name || null,
             billing_discharge_date: form.billing_discharge_date || null,
             billing_discharge_time: form.billing_discharge_time || null,
-            disposition: form.disposition || null,
+            disposition: isCadaverForm ? (form.disposition || 'DIED') : (form.disposition || null),
             ihomis_source: form.ihomis_source || 'manual',
             remarks: form.remarks || null,
             status: targetStatus,
@@ -463,9 +471,10 @@ export default function DischargeSlipPanel({
 
             const savedSlip = res.data.slip;
             loadSlipIntoWorkbench(savedSlip);
-            showToast(res.data.message || 'Discharge slip saved.', false, savedSlip.id);
+            showToast(res.data.message || 'Slip saved.', false, savedSlip.id, savedSlip.form_type || 'F01');
             if (targetStatus === 'discharged' && wasUnissued && savedSlip?.id) {
-                triggerIframePrint(`/discharge-slips/${savedSlip.id}/print?layout=2up&autoprint=1`, 'slip');
+                const layoutParam = (savedSlip.form_type || 'F01') === 'F02' ? '3up' : '2up';
+                triggerIframePrint(`/discharge-slips/${savedSlip.id}/print?layout=${layoutParam}&autoprint=1`, 'slip');
             }
             await Promise.all([fetchSlips(), fetchQuickPicks()]);
         } catch (err) {
@@ -542,6 +551,7 @@ export default function DischargeSlipPanel({
             philhealth: filters.philhealth || 'all',
             disposition: filters.disposition || 'all',
             ward: filters.ward || 'all',
+            form_type: filters.form_type || 'all',
             search: filters.search || '',
         });
         return `/discharge-slips/report?${params.toString()}`;
@@ -698,7 +708,7 @@ export default function DischargeSlipPanel({
                             <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
                                 <div>
                                     <h4 className="text-base font-extrabold text-slate-900">
-                                        {form.id ? form.slip_number : 'New Discharge Slip'}
+                                        {form.id ? form.slip_number : (isCadaverForm ? 'New Cadaver Release Form' : 'New Discharge Slip')}
                                     </h4>
                                     <p className="text-xs text-slate-500 mt-0.5 font-mono truncate max-w-[270px]">
                                         {form.enccode ? form.enccode : 'Search patient or fill details manually'}
@@ -711,6 +721,32 @@ export default function DischargeSlipPanel({
                                 >
                                     {STATUS_LABELS[form.status] || form.status}
                                 </span>
+                            </div>
+
+                            {/* Form Type Switcher: F01 (2-Up 8.5x11) vs F02 Cadaver (3-Up 8.5x13) */}
+                            <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-lg border border-slate-200" role="group" aria-label="Slip form type">
+                                {[
+                                    { key: 'F01', label: 'F01 · Discharge (2-Up)' },
+                                    { key: 'F02', label: 'F02 · Cadaver (3-Up)' },
+                                ].map((opt) => (
+                                    <button
+                                        key={opt.key}
+                                        type="button"
+                                        disabled={Boolean(form.id)}
+                                        aria-pressed={(form.form_type || 'F01') === opt.key}
+                                        onClick={() => updateFormField({
+                                            form_type: opt.key,
+                                            disposition: opt.key === 'F02' ? 'DIED' : form.disposition,
+                                        })}
+                                        className={`px-2.5 py-1.5 rounded-md text-xs font-bold transition-colors disabled:cursor-not-allowed ${
+                                            (form.form_type || 'F01') === opt.key
+                                                ? 'bg-white text-slate-900 shadow-sm'
+                                                : 'text-slate-600 hover:text-slate-900 disabled:opacity-50'
+                                        }`}
+                                    >
+                                        {opt.label}
+                                    </button>
+                                ))}
                             </div>
 
                             {/* Patient Query & Quick-Pick Card */}
@@ -919,7 +955,7 @@ export default function DischargeSlipPanel({
                                 {/* Top-Right Billing Signatory */}
                                 <div>
                                     <label htmlFor="ds-top-signatory" className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
-                                        Billing &amp; Claims Signatory (Top Right)
+                                        {isCadaverForm ? 'Billing Clerk (Signature over Printed Name)' : 'Billing & Claims Signatory (Top Right)'}
                                     </label>
                                     <input
                                         id="ds-top-signatory"
@@ -935,7 +971,11 @@ export default function DischargeSlipPanel({
                                     )}
                                 </div>
 
-                                {/* Bottom-Right Billing Section */}
+                                {isCadaverForm ? (
+                                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
+                                        Prints <strong>3 copies on 8.5×13 folio</strong>. Nurse on Duty, Person/Family Claiming, IW Releasing, Funeral Parlor, and Security Personnel sections stay blank for manual completion on paper.
+                                    </div>
+                                ) : (
                                 <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                         <span className="text-xs font-extrabold text-slate-700">
@@ -1036,6 +1076,7 @@ export default function DischargeSlipPanel({
                                         />
                                     </div>
                                 </div>
+                                )}
 
                                 <div>
                                     <label htmlFor="ds-remarks" className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
@@ -1119,13 +1160,13 @@ export default function DischargeSlipPanel({
                             )}
                         </div>
 
-                        {/* Right Live RMH-BCS-F01 Preview Column */}
+                        {/* Right Live Official Form Preview Column */}
                         <div className="flex-1 min-w-0 w-full bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col overflow-hidden">
                             <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
                                 <div className="flex items-center gap-2.5">
                                     <span className="text-sm font-extrabold text-slate-800">Official Form Preview</span>
                                     <span className="font-mono text-xs font-semibold text-slate-500 bg-white px-2 py-0.5 rounded border border-slate-200">
-                                        RMH – BCS – F01 · 2-Up (8.5×11 Short)
+                                        {isCadaverForm ? 'RMH – BCS – F02 · 3-Up (8.5×13)' : 'RMH – BCS – F01 · 2-Up (8.5×11 Short)'}
                                     </span>
                                 </div>
 
@@ -1134,13 +1175,13 @@ export default function DischargeSlipPanel({
                                         <button
                                             type="button"
                                             disabled={isPreparingPrint}
-                                            onClick={() => triggerIframePrint(`/discharge-slips/${form.id}/print?layout=2up&autoprint=1`, 'slip')}
+                                            onClick={() => triggerIframePrint(`/discharge-slips/${form.id}/print?layout=${isCadaverForm ? '3up' : '2up'}&autoprint=1`, 'slip')}
                                             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-sm transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                                         >
                                             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
                                             </svg>
-                                            <span>{isPreparingPrint && printJob?.kind === 'slip' ? 'Preparing...' : 'Print 2-Up'}</span>
+                                            <span>{isPreparingPrint && printJob?.kind === 'slip' ? 'Preparing...' : (isCadaverForm ? 'Print 3-Up' : 'Print 2-Up')}</span>
                                         </button>
                                     ) : (
                                         <span className="text-xs text-slate-500 font-medium px-2">
@@ -1155,11 +1196,16 @@ export default function DischargeSlipPanel({
                                 className="bcs-preview-stage p-5 bg-slate-100 overflow-auto flex flex-col items-center gap-3 min-h-[540px]"
                                 style={{ '--preview-zoom': previewZoom }}
                             >
-                                <FormBcsF01 slip={form} />
-                                <div className="bcs-cut-divider bcs-preview-cut-divider" aria-hidden="true">
-                                    <span>CUT HERE</span>
-                                </div>
-                                <FormBcsF01 slip={form} />
+                                {(isCadaverForm ? [0, 1, 2] : [0, 1]).map((copyIdx) => (
+                                    <Fragment key={copyIdx}>
+                                        {copyIdx > 0 && (
+                                            <div className="bcs-cut-divider bcs-preview-cut-divider" aria-hidden="true">
+                                                <span>CUT HERE</span>
+                                            </div>
+                                        )}
+                                        {isCadaverForm ? <FormBcsF02 slip={form} /> : <FormBcsF01 slip={form} />}
+                                    </Fragment>
+                                ))}
                             </div>
                         </div>
                     </div>
@@ -1248,6 +1294,17 @@ export default function DischargeSlipPanel({
                         </div>
 
                         <div className="flex flex-wrap items-center justify-end gap-2">
+                            <select
+                                aria-label="Filter by form type"
+                                value={filters.form_type}
+                                onChange={(e) => updateFilters({ form_type: e.target.value })}
+                                className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-700 focus:ring-2 focus:ring-teal-500"
+                            >
+                                <option value="all">All Forms</option>
+                                <option value="F01">F01 · Discharge Slip</option>
+                                <option value="F02">F02 · Cadaver Release</option>
+                            </select>
+
                             <select
                                 aria-label="Filter by ward"
                                 value={filters.ward}
@@ -1362,7 +1419,18 @@ export default function DischargeSlipPanel({
                                     {slips.map((slip) => (
                                         <tr key={slip.id} className="hover:bg-slate-50/80 transition-colors">
                                             <td className="pl-6 pr-3 py-3.5 align-top whitespace-nowrap">
-                                                <div className="font-mono font-bold text-slate-900">{slip.slip_number}</div>
+                                                <div className="flex items-center gap-1.5">
+                                                    <span className="font-mono font-bold text-slate-900">{slip.slip_number}</span>
+                                                    <span
+                                                        className={`px-1.5 py-0.5 rounded text-[11px] font-bold border ${
+                                                            slip.form_type === 'F02'
+                                                                ? 'bg-slate-800 text-white border-slate-800'
+                                                                : 'bg-slate-100 text-slate-600 border-slate-200'
+                                                        }`}
+                                                    >
+                                                        {slip.form_type === 'F02' ? 'F02 Cadaver' : 'F01'}
+                                                    </span>
+                                                </div>
                                                 <div className="text-[11px] text-slate-500 tabular-nums mt-0.5">
                                                     {formatSlipDate(slip.slip_date)}
                                                 </div>
@@ -1380,19 +1448,25 @@ export default function DischargeSlipPanel({
                                             </td>
                                             <td className="px-3.5 py-3.5 align-top">
                                                 <div className="flex flex-wrap items-center gap-1.5">
-                                                    <span
-                                                        className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
-                                                            slip.is_philhealth
-                                                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                                                : 'bg-slate-100 text-slate-700 border-slate-200'
-                                                        }`}
-                                                    >
-                                                        {slip.is_philhealth
-                                                            ? slip.is_indigent
-                                                                ? 'PhilHealth · Indigent'
-                                                                : 'PhilHealth'
-                                                            : 'Non-PhilHealth'}
-                                                    </span>
+                                                    {slip.form_type === 'F02' ? (
+                                                        <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-800 border border-slate-300">
+                                                            Cadaver Release (3-Up)
+                                                        </span>
+                                                    ) : (
+                                                        <span
+                                                            className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                                                                slip.is_philhealth
+                                                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                                                    : 'bg-slate-100 text-slate-700 border-slate-200'
+                                                            }`}
+                                                        >
+                                                            {slip.is_philhealth
+                                                                ? slip.is_indigent
+                                                                    ? 'PhilHealth · Indigent'
+                                                                    : 'PhilHealth'
+                                                                : 'Non-PhilHealth'}
+                                                        </span>
+                                                    )}
                                                     {slip.disposition && (
                                                         <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-white text-slate-700 border border-slate-200">
                                                             {slip.disposition}
@@ -1408,10 +1482,8 @@ export default function DischargeSlipPanel({
                                                 >
                                                     {STATUS_LABELS[slip.status] || slip.status}
                                                 </span>
-                                                <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
-                                                    {slip.billing_discharge_time
-                                                        ? `Billing: ${formatTime12Hour(slip.billing_discharge_time)}`
-                                                        : slip.billing_staff_name}
+                                                <div className="text-[11px] text-slate-500 mt-1">
+                                                    {slip.billing_staff_name || slip.billing_user?.name || '-'}
                                                 </div>
                                             </td>
                                             <td className="pl-3.5 pr-6 py-3.5 align-top text-right whitespace-nowrap">
@@ -1428,7 +1500,7 @@ export default function DischargeSlipPanel({
                                                     <button
                                                         type="button"
                                                         disabled={isPreparingPrint}
-                                                        onClick={() => triggerIframePrint(`/discharge-slips/${slip.id}/print?layout=2up&autoprint=1`, 'slip')}
+                                                        onClick={() => triggerIframePrint(`/discharge-slips/${slip.id}/print?layout=${slip.form_type === 'F02' ? '3up' : '2up'}&autoprint=1`, 'slip')}
                                                         className="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                                                     >
                                                         Print
@@ -1609,7 +1681,7 @@ export default function DischargeSlipPanel({
                         top: '-10000px',
                         left: '-10000px',
                         width: '8.5in',
-                        height: '11in',
+                        height: '13in',
                         border: 'none',
                     }}
                     title="Discharge Slip Print Frame"
@@ -1629,7 +1701,7 @@ export default function DischargeSlipPanel({
                         <button
                             type="button"
                             disabled={isPreparingPrint}
-                            onClick={() => triggerIframePrint(`/discharge-slips/${toast.slipId}/print?layout=2up&autoprint=1`, 'slip')}
+                            onClick={() => triggerIframePrint(`/discharge-slips/${toast.slipId}/print?layout=${toast.slipFormType === 'F02' ? '3up' : '2up'}&autoprint=1`, 'slip')}
                             className="px-2.5 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-xs font-extrabold uppercase tracking-wider transition-colors disabled:opacity-60"
                         >
                             Print

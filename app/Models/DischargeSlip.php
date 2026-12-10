@@ -13,6 +13,10 @@ class DischargeSlip extends Model
     public const STATUS_DISCHARGED = 'discharged';
     public const STATUS_CANCELLED = 'cancelled';
 
+    public const FORM_DISCHARGE = 'F01';
+    public const FORM_CADAVER = 'F02';
+    public const FORM_TYPES = [self::FORM_DISCHARGE, self::FORM_CADAVER];
+
     public const DISPOSITIONS = [
         'IMPROVED',
         'HAMA',
@@ -23,6 +27,7 @@ class DischargeSlip extends Model
 
     protected $fillable = [
         'slip_number',
+        'form_type',
         'hospital_number',
         'enccode',
         'patient_name',
@@ -89,18 +94,21 @@ class DischargeSlip extends Model
     }
 
     /**
-     * Generate the next sequential slip number for the current year (e.g. BCS-2026-00001).
+     * Generate the next sequential slip number for the current year (e.g. BCS-2026-00001 or BCS-F02-2026-00001).
      */
-    public static function nextSlipNumber(): string
+    public static function nextSlipNumber(string $formType = self::FORM_DISCHARGE): string
     {
         $year = now('Asia/Manila')->format('Y');
-        $prefix = "BCS-{$year}-";
+        $prefix = $formType === self::FORM_CADAVER
+            ? "BCS-F02-{$year}-"
+            : "BCS-{$year}-";
 
-        $latest = self::query()
+        $latestQuery = self::query()
             ->where('slip_number', 'like', "{$prefix}%")
             ->orderByDesc('slip_number')
-            ->lockForUpdate()
-            ->value('slip_number');
+            ->lockForUpdate();
+
+        $latest = $latestQuery->value('slip_number');
 
         $seq = 1;
         if (is_string($latest) && preg_match('/-(\d+)$/', $latest, $matches) === 1) {

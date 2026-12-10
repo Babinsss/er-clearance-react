@@ -9,6 +9,9 @@ const PERIODS = [
 ];
 
 function formatMembership(slip) {
+    if ((slip.form_type || 'F01') === 'F02') {
+        return 'CADAVER RELEASE (F02)';
+    }
     if (!slip.is_philhealth) {
         return 'NON-PHILHEALTH';
     }
@@ -58,6 +61,7 @@ export default function PrintDischargeReport({ slips = [], meta = {}, dispositio
                 philhealth: next.philhealth ?? meta.philhealth ?? 'all',
                 disposition: next.disposition ?? meta.disposition ?? 'all',
                 ward: next.ward ?? meta.ward ?? 'all',
+                form_type: next.form_type ?? meta.form_type ?? 'all',
                 search: next.search ?? meta.search ?? '',
             },
             { preserveState: true, preserveScroll: true },
@@ -118,6 +122,17 @@ export default function PrintDischargeReport({ slips = [], meta = {}, dispositio
                             className="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold text-white focus:ring-2 focus:ring-teal-500"
                         />
                     )}
+
+                    <select
+                        aria-label="Filter by form type"
+                        value={meta.form_type || 'all'}
+                        onChange={(e) => applyFilter({ form_type: e.target.value })}
+                        className="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold text-white focus:ring-2 focus:ring-teal-500"
+                    >
+                        <option value="all">All Forms</option>
+                        <option value="F01">F01 · Discharge Slip</option>
+                        <option value="F02">F02 · Cadaver Release</option>
+                    </select>
 
                     <select
                         aria-label="Filter by ward"
@@ -190,6 +205,13 @@ export default function PrintDischargeReport({ slips = [], meta = {}, dispositio
                             <div className="text-xs text-slate-700 mt-0.5">
                                 Billing &amp; Claims Section · <span className="font-bold">{meta.period_label}:</span>{' '}
                                 <span className="font-semibold">{meta.range_label}</span>
+                                {meta.form_type && meta.form_type !== 'all' && (
+                                    <>
+                                        {' · '}
+                                        <span className="font-bold">Form:</span>{' '}
+                                        <span className="font-semibold">{meta.form_type === 'F02' ? 'F02 Cadaver Release' : 'F01 Discharge Slip'}</span>
+                                    </>
+                                )}
                                 {meta.ward && meta.ward !== 'all' && (
                                     <>
                                         {' · '}
@@ -207,6 +229,9 @@ export default function PrintDischargeReport({ slips = [], meta = {}, dispositio
                         <div className="flex flex-wrap items-center gap-3">
                             <span>
                                 <strong>Total Printed:</strong> {summary.total ?? 0}
+                            </span>
+                            <span>
+                                (F01: {summary.f01_count ?? 0} · F02: {summary.f02_count ?? 0})
                             </span>
                             <span>·</span>
                             <span>

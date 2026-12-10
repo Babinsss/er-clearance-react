@@ -415,12 +415,13 @@ export default function Billing({
         }
     };
 
-    const handleQuickPrintDischargeSlip = (patient) => {
+    const handleQuickPrintDischargeSlip = (patient, formType = 'F01') => {
         if (isPreparingDischargePrint) return;
         setIsPreparingDischargePrint(true);
         setPrintingDischargeTarget({
             enccode: patient.enccode,
             hospital_number: patient.hospital_number,
+            form_type: formType,
         });
         setDischargePrintSequence((n) => n + 1);
     };
@@ -585,10 +586,20 @@ export default function Billing({
                                 <button
                                     type="button"
                                     disabled={isPreparingDischargePrint}
-                                    onClick={() => handleQuickPrintDischargeSlip(patient)}
+                                    onClick={() => handleQuickPrintDischargeSlip(patient, 'F01')}
                                     className="inline-flex justify-center items-center px-3 py-2.5 rounded-lg text-xs font-bold border border-teal-300 bg-teal-50 text-teal-800 hover:bg-teal-100 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                                 >
-                                    {isPreparingDischargePrint && printingDischargeTarget?.enccode === patient.enccode ? 'Preparing...' : 'Discharge Slip'}
+                                    {isPreparingDischargePrint && printingDischargeTarget?.enccode === patient.enccode && printingDischargeTarget?.form_type === 'F01' ? 'Preparing...' : 'Discharge Slip'}
+                                </button>
+                            )}
+                            {canAccessDischargeSlips && String(patient.disposition || '').trim().toLowerCase() === 'died' && (
+                                <button
+                                    type="button"
+                                    disabled={isPreparingDischargePrint}
+                                    onClick={() => handleQuickPrintDischargeSlip(patient, 'F02')}
+                                    className="inline-flex justify-center items-center px-3 py-2.5 rounded-lg text-xs font-bold border border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                                >
+                                    {isPreparingDischargePrint && printingDischargeTarget?.enccode === patient.enccode && printingDischargeTarget?.form_type === 'F02' ? 'Preparing...' : 'Cadaver Slip'}
                                 </button>
                             )}
                         </>
@@ -607,10 +618,20 @@ export default function Billing({
                             <button
                                 type="button"
                                 disabled={isPreparingDischargePrint}
-                                onClick={() => handleQuickPrintDischargeSlip(patient)}
+                                onClick={() => handleQuickPrintDischargeSlip(patient, 'F01')}
                                 className="inline-flex justify-center items-center px-3 py-2.5 rounded-lg text-xs font-bold border border-teal-300 bg-teal-50 text-teal-800 hover:bg-teal-100 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                             >
-                                {isPreparingDischargePrint && printingDischargeTarget?.enccode === patient.enccode ? 'Preparing...' : 'Discharge Slip'}
+                                {isPreparingDischargePrint && printingDischargeTarget?.enccode === patient.enccode && printingDischargeTarget?.form_type === 'F01' ? 'Preparing...' : 'Discharge Slip'}
+                            </button>
+                        )}
+                        {canAccessDischargeSlips && String(patient.disposition || '').trim().toLowerCase() === 'died' && (
+                            <button
+                                type="button"
+                                disabled={isPreparingDischargePrint}
+                                onClick={() => handleQuickPrintDischargeSlip(patient, 'F02')}
+                                className="inline-flex justify-center items-center px-3 py-2.5 rounded-lg text-xs font-bold border border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                            >
+                                {isPreparingDischargePrint && printingDischargeTarget?.enccode === patient.enccode && printingDischargeTarget?.form_type === 'F02' ? 'Preparing...' : 'Cadaver Slip'}
                             </button>
                         )}
                     </>
@@ -1727,8 +1748,8 @@ export default function Billing({
                                 )}
                                 {canAccessDischargeSlips && printingDischargeTarget && (
                                     <iframe
-                                        key={`discharge-${printingDischargeTarget.enccode}-${dischargePrintSequence}`}
-                                        src={`/discharge-slips/quick-print?enccode=${encodeURIComponent(printingDischargeTarget.enccode)}&hospital_number=${encodeURIComponent(printingDischargeTarget.hospital_number || '')}&autoprint=1`}
+                                        key={`discharge-${printingDischargeTarget.enccode}-${printingDischargeTarget.form_type || 'F01'}-${dischargePrintSequence}`}
+                                        src={`/discharge-slips/quick-print?enccode=${encodeURIComponent(printingDischargeTarget.enccode)}&hospital_number=${encodeURIComponent(printingDischargeTarget.hospital_number || '')}&form_type=${encodeURIComponent(printingDischargeTarget.form_type || 'F01')}&autoprint=1`}
                                         onLoad={(e) => {
                                             const frameWin = e.currentTarget?.contentWindow;
                                             try {
@@ -1746,7 +1767,7 @@ export default function Billing({
                                             top: '-10000px',
                                             left: '-10000px',
                                             width: '8.5in',
-                                            height: '11in',
+                                            height: '13in',
                                             border: 'none',
                                         }}
                                         title="Discharge Slip Print Frame"

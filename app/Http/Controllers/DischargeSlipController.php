@@ -68,6 +68,7 @@ class DischargeSlipController extends Controller
         $philhealth = (string) $request->query('philhealth', 'all');
         $disposition = (string) $request->query('disposition', 'all');
         $ward = trim((string) $request->query('ward', 'all'));
+        $formType = strtoupper(trim((string) $request->query('form_type', 'all')));
         $period = (string) $request->query('period', 'all');
         $month = (string) $request->query('month', now('Asia/Manila')->format('Y-m'));
         $perPage = (int) $request->query('per_page', 50);
@@ -91,7 +92,7 @@ class DischargeSlipController extends Controller
                 ->whereDate('slip_date', '<=', $endDate);
         }
 
-        $this->applySharedFilters($query, $philhealth, $disposition, $ward, $search);
+        $this->applySharedFilters($query, $philhealth, $disposition, $ward, $formType, $search);
 
         $paginator = $query->paginate($perPage);
 
@@ -161,12 +162,20 @@ class DischargeSlipController extends Controller
         $user = $this->authorizeAccess($request);
 
         $data = $this->validateSlipPayload($request, true);
+        $formType = ($data['form_type'] ?? DischargeSlip::FORM_DISCHARGE) === DischargeSlip::FORM_CADAVER
+            ? DischargeSlip::FORM_CADAVER
+            : DischargeSlip::FORM_DISCHARGE;
         $requestedStatus = $data['status'] ?? DischargeSlip::STATUS_DISCHARGED;
         $targetStatus = $requestedStatus === DischargeSlip::STATUS_DRAFT
             ? DischargeSlip::STATUS_DRAFT
             : DischargeSlip::STATUS_DISCHARGED;
 
-        if ($targetStatus === DischargeSlip::STATUS_DISCHARGED && ! ($data['is_philhealth'] ?? false) && ! ($data['is_non_philhealth'] ?? false)) {
+        if (
+            $formType === DischargeSlip::FORM_DISCHARGE
+            && $targetStatus === DischargeSlip::STATUS_DISCHARGED
+            && ! ($data['is_philhealth'] ?? false)
+            && ! ($data['is_non_philhealth'] ?? false)
+        ) {
             return response()->json([
                 'message' => 'Select PhilHealth or Non-PhilHealth before issuing.',
                 'errors' => ['membership' => ['Select PhilHealth or Non-PhilHealth before issuing.']],
@@ -177,6 +186,7 @@ class DischargeSlipController extends Controller
         if ($enccodeValue !== null) {
             $existingSlip = DischargeSlip::query()
                 ->where('enccode', $enccodeValue)
+                ->where('form_type', $formType)
                 ->where('status', '!=', DischargeSlip::STATUS_CANCELLED)
                 ->latest('id')
                 ->first();
@@ -184,12 +194,12 @@ class DischargeSlipController extends Controller
             if ($existingSlip) {
                 return response()->json([
                     'slip' => $existingSlip->load(['billingUser:id,name', 'nurseUser:id,name', 'logs.user:id,name']),
-                    'message' => "An active Discharge Slip ({$existingSlip->slip_number}) already exists for this encounter.",
+                    'message' => "An active {$formType} slip ({$existingSlip->slip_number}) already exists for this encounter.",
                 ], 422);
             }
         }
 
-        $slip = DB::transaction(function () use ($data, $user, $targetStatus) {
+        $slip = DB::transaction(function () use ($data, $user, $targetStatus, $formType) {
             [, $paddedHosp] = DischargeFormatters::normalizeHospitalNumber($data['hospital_number'], 15);
             $hospNumber = $paddedHosp !== '' ? $paddedHosp : trim($data['hospital_number']);
 
@@ -202,9 +212,13 @@ class DischargeSlipController extends Controller
             $billingDischargeStaff = filled($data['billing_discharge_staff_name'] ?? null)
                 ? mb_strtoupper(trim((string) $data['billing_discharge_staff_name']))
                 : null;
+            $disposition = filled($data['disposition'] ?? null)
+                ? $data['disposition']
+                : ($formType === DischargeSlip::FORM_CADAVER ? 'DIED' : null);
 
             $slip = DischargeSlip::create([
-                'slip_number' => DischargeSlip::nextSlipNumber(),
+                'slip_number' => DischargeSlip::nextSlipNumber($formType),
+                'form_type' => $formType,
                 'hospital_number' => $hospNumber,
                 'enccode' => filled($data['enccode'] ?? null) ? trim((string) $data['enccode']) : null,
                 'patient_name' => mb_strtoupper(trim($data['patient_name'])),
@@ -220,7 +234,7 @@ class DischargeSlipController extends Controller
                 'billing_discharge_date' => $billingDischargeDate,
                 'billing_discharge_time' => $billingDischargeTime,
                 'billing_cleared_at' => $targetStatus === DischargeSlip::STATUS_DISCHARGED ? now() : null,
-                'disposition' => filled($data['disposition'] ?? null) ? $data['disposition'] : null,
+                'disposition' => $disposition,
                 'status' => $targetStatus,
                 'ihomis_source' => $data['ihomis_source'] ?? 'manual',
                 'remarks' => filled($data['remarks'] ?? null) ? trim((string) $data['remarks']) : null,
@@ -232,6 +246,7 @@ class DischargeSlipController extends Controller
                 'action' => $targetStatus === DischargeSlip::STATUS_DRAFT ? 'draft_created' : 'issued',
                 'payload' => [
                     'slip_number' => $slip->slip_number,
+                    'form_type' => $slip->form_type,
                     'hospital_number' => $slip->hospital_number,
                     'status' => $slip->status,
                 ],
@@ -245,7 +260,7 @@ class DischargeSlipController extends Controller
 
         return response()->json([
             'slip' => $slip,
-            'message' => "Discharge Slip {$slip->slip_number} saved ({$statusLabel}).",
+            'message' => "{$slip->form_type} Slip {$slip->slip_number} saved ({$statusLabel}).",
         ], 201);
     }
 
@@ -260,20 +275,31 @@ class DischargeSlipController extends Controller
         }
 
         $data = $this->validateSlipPayload($request, false);
+        $formType = $data['form_type'] ?? $dischargeSlip->form_type ?? DischargeSlip::FORM_DISCHARGE;
         $requestedStatus = $data['status'] ?? $dischargeSlip->status;
         $nextStatus = $requestedStatus === DischargeSlip::STATUS_DRAFT
             ? DischargeSlip::STATUS_DRAFT
             : DischargeSlip::STATUS_DISCHARGED;
 
-        if ($nextStatus === DischargeSlip::STATUS_DISCHARGED && ! ($data['is_philhealth'] ?? false) && ! ($data['is_non_philhealth'] ?? false)) {
+        if (
+            $formType === DischargeSlip::FORM_DISCHARGE
+            && $nextStatus === DischargeSlip::STATUS_DISCHARGED
+            && ! ($data['is_philhealth'] ?? false)
+            && ! ($data['is_non_philhealth'] ?? false)
+        ) {
             return response()->json([
                 'message' => 'Select PhilHealth or Non-PhilHealth before issuing.',
                 'errors' => ['membership' => ['Select PhilHealth or Non-PhilHealth before issuing.']],
             ], 422);
         }
 
-        DB::transaction(function () use ($dischargeSlip, $data, $user, $nextStatus) {
+        DB::transaction(function () use ($dischargeSlip, $data, $user, $nextStatus, $formType) {
+            $disposition = filled($data['disposition'] ?? null)
+                ? $data['disposition']
+                : ($formType === DischargeSlip::FORM_CADAVER ? ($dischargeSlip->disposition ?: 'DIED') : null);
+
             $dischargeSlip->update([
+                'form_type' => $formType,
                 'enccode' => filled($data['enccode'] ?? null) ? trim((string) $data['enccode']) : $dischargeSlip->enccode,
                 'patient_name' => mb_strtoupper(trim($data['patient_name'])),
                 'ward_room' => filled($data['ward_room'] ?? null) ? mb_strtoupper(trim((string) $data['ward_room'])) : null,
@@ -295,7 +321,7 @@ class DischargeSlipController extends Controller
                 'billing_cleared_at' => $nextStatus === DischargeSlip::STATUS_DISCHARGED
                     ? ($dischargeSlip->billing_cleared_at ?? now())
                     : $dischargeSlip->billing_cleared_at,
-                'disposition' => filled($data['disposition'] ?? null) ? $data['disposition'] : null,
+                'disposition' => $disposition,
                 'status' => $nextStatus,
                 'remarks' => filled($data['remarks'] ?? null) ? trim((string) $data['remarks']) : null,
             ]);
@@ -402,6 +428,9 @@ class DischargeSlipController extends Controller
 
         $enccode = trim((string) $request->query('enccode', ''));
         $hospitalNumber = trim((string) $request->query('hospital_number', ''));
+        $formType = strtoupper(trim((string) $request->query('form_type', DischargeSlip::FORM_DISCHARGE))) === DischargeSlip::FORM_CADAVER
+            ? DischargeSlip::FORM_CADAVER
+            : DischargeSlip::FORM_DISCHARGE;
 
         if ($enccode === '' && $hospitalNumber === '') {
             abort(404, 'Patient encounter not specified.');
@@ -410,6 +439,7 @@ class DischargeSlipController extends Controller
         $slip = $enccode !== ''
             ? DischargeSlip::query()
                 ->where('enccode', $enccode)
+                ->where('form_type', $formType)
                 ->where('status', '!=', DischargeSlip::STATUS_CANCELLED)
                 ->latest('id')
                 ->first()
@@ -437,25 +467,31 @@ class DischargeSlipController extends Controller
             if ($disposition === '' && $tx) {
                 $disposition = DischargeFormatters::mapDisposition($tx->disposition);
             }
+            if ($formType === DischargeSlip::FORM_CADAVER) {
+                $disposition = 'DIED';
+            }
 
             $nowManila = now('Asia/Manila');
             $staffName = mb_strtoupper(trim((string) $user->name));
+            $fillBillingDischarge = $formType === DischargeSlip::FORM_DISCHARGE && $isEr;
 
             $slip = DB::transaction(function () use (
                 $user,
+                $formType,
                 $finalHosp,
                 $enccode,
                 $lookup,
                 $tx,
                 $wardRoom,
                 $selected,
-                $isEr,
+                $fillBillingDischarge,
                 $disposition,
                 $nowManila,
                 $staffName
             ) {
                 $created = DischargeSlip::create([
-                    'slip_number' => DischargeSlip::nextSlipNumber(),
+                    'slip_number' => DischargeSlip::nextSlipNumber($formType),
+                    'form_type' => $formType,
                     'hospital_number' => $finalHosp,
                     'enccode' => $enccode !== '' ? $enccode : ($selected['enccode'] ?? null),
                     'patient_name' => mb_strtoupper(trim((string) ($lookup['full_name_inline'] ?? $tx?->patient_name ?? ''))),
@@ -467,9 +503,9 @@ class DischargeSlipController extends Controller
                     'is_indigent' => (bool) ($selected['is_indigent'] ?? false),
                     'billing_user_id' => $user->id,
                     'billing_staff_name' => $staffName,
-                    'billing_discharge_staff_name' => $isEr ? $staffName : null,
-                    'billing_discharge_date' => $isEr ? $nowManila->toDateString() : null,
-                    'billing_discharge_time' => $isEr ? $nowManila->format('H:i') : null,
+                    'billing_discharge_staff_name' => $fillBillingDischarge ? $staffName : null,
+                    'billing_discharge_date' => $fillBillingDischarge ? $nowManila->toDateString() : null,
+                    'billing_discharge_time' => $fillBillingDischarge ? $nowManila->format('H:i') : null,
                     'billing_cleared_at' => now(),
                     'disposition' => $disposition !== '' ? $disposition : null,
                     'status' => DischargeSlip::STATUS_DISCHARGED,
@@ -482,6 +518,7 @@ class DischargeSlipController extends Controller
                     'action' => 'issued',
                     'payload' => [
                         'slip_number' => $created->slip_number,
+                        'form_type' => $created->form_type,
                         'hospital_number' => $created->hospital_number,
                         'status' => $created->status,
                         'quick_print' => true,
@@ -551,6 +588,11 @@ class DischargeSlipController extends Controller
             $ward = 'all';
         }
 
+        $formType = strtoupper(trim((string) $request->query('form_type', 'all')));
+        if (! in_array($formType, DischargeSlip::FORM_TYPES, true)) {
+            $formType = 'all';
+        }
+
         $search = trim((string) $request->query('search', ''));
 
         $query = DischargeSlip::query()
@@ -560,7 +602,7 @@ class DischargeSlipController extends Controller
             ->orderByDesc('slip_date')
             ->orderByDesc('id');
 
-        $this->applySharedFilters($query, $philhealth, $disposition, $ward, $search);
+        $this->applySharedFilters($query, $philhealth, $disposition, $ward, $formType, $search);
 
         $slips = $query->get();
 
@@ -585,10 +627,13 @@ class DischargeSlipController extends Controller
                 'philhealth' => $philhealth,
                 'disposition' => $disposition,
                 'ward' => $ward,
+                'form_type' => $formType,
                 'search' => $search,
                 'generated_at' => now('Asia/Manila')->format('M. d, Y h:i A'),
                 'summary' => [
                     'total' => $slips->count(),
+                    'f01_count' => $slips->where('form_type', '!=', DischargeSlip::FORM_CADAVER)->count(),
+                    'f02_count' => $slips->where('form_type', DischargeSlip::FORM_CADAVER)->count(),
                     'philhealth' => $slips->where('is_philhealth', true)->count(),
                     'non_philhealth' => $slips->where('is_non_philhealth', true)->count(),
                     'member_dependent' => $slips->where('is_member_dependent', true)->count(),
@@ -606,8 +651,13 @@ class DischargeSlipController extends Controller
         string $philhealth,
         string $disposition,
         string $ward,
+        string $formType,
         string $search
     ): void {
+        if (in_array($formType, DischargeSlip::FORM_TYPES, true)) {
+            $query->where('form_type', $formType);
+        }
+
         if ($philhealth === 'philhealth') {
             $query->where('is_philhealth', true);
         } elseif ($philhealth === 'non_philhealth') {
@@ -725,6 +775,7 @@ class DischargeSlipController extends Controller
             'disposition' => ['nullable', Rule::in(DischargeSlip::DISPOSITIONS)],
             'ihomis_source' => ['nullable', 'string', 'in:mysql,clearance,manual'],
             'remarks' => ['nullable', 'string', 'max:1000'],
+            'form_type' => ['nullable', 'string', Rule::in(DischargeSlip::FORM_TYPES)],
             'status' => ['nullable', 'string', Rule::in([DischargeSlip::STATUS_DRAFT, DischargeSlip::STATUS_DISCHARGED, DischargeSlip::STATUS_PENDING_WARD])],
         ]);
     }

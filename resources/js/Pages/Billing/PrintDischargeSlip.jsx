@@ -1,10 +1,12 @@
 import { useEffect, useRef } from 'react';
 import { Head, Link, usePage } from '@inertiajs/react';
 import FormBcsF01 from '@/Components/Discharge/FormBcsF01';
+import FormBcsF02 from '@/Components/Discharge/FormBcsF02';
 
 export default function PrintDischargeSlip({ slip }) {
     const { auth } = usePage().props;
     const isAdmin = auth?.user?.department === 'ICT / Admin';
+    const isCadaver = (slip?.form_type || 'F01') === 'F02';
     const hasAutoPrinted = useRef(false);
 
     useEffect(() => {
@@ -31,9 +33,11 @@ export default function PrintDischargeSlip({ slip }) {
 
     return (
         <div className="min-h-screen bg-slate-200 print:bg-white font-sans">
-            <Head title={`Discharge Slip - ${slip.slip_number}`} />
+            <Head title={`${isCadaver ? 'Cadaver Release Slip' : 'Discharge Slip'} - ${slip.slip_number}`} />
             <style>
-                {`@media print { @page { size: 8.5in 11in portrait; margin: 0.15in; } }`}
+                {isCadaver
+                    ? '@page { size: 8.5in 13in; margin: 0.15in; }'
+                    : '@page { size: 8.5in 11in; margin: 0.15in; }'}
             </style>
 
             <div className="no-print bg-slate-900 border-b-4 border-teal-500 text-white px-6 py-3 flex flex-wrap items-center justify-between gap-3 shadow-md">
@@ -57,7 +61,7 @@ export default function PrintDischargeSlip({ slip }) {
 
                 <div className="flex items-center gap-2">
                     <span className="text-xs font-mono text-slate-300 bg-slate-800 border border-slate-700 px-2.5 py-1 rounded-md">
-                        2-Up Short Bond (8.5×11)
+                        {isCadaver ? '3-Up Folio (8.5×13)' : '2-Up Short Bond (8.5×11)'}
                     </span>
                     <button
                         type="button"
@@ -70,18 +74,32 @@ export default function PrintDischargeSlip({ slip }) {
                         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
                         </svg>
-                        <span>Print 2-Up F01</span>
+                        <span>{isCadaver ? 'Print 3-Up F02' : 'Print 2-Up F01'}</span>
                     </button>
                 </div>
             </div>
 
-            <div className="bcs-print-stage p-6 flex flex-col items-center gap-3">
-                <FormBcsF01 slip={slip} />
-                <div className="bcs-cut-divider" aria-hidden="true">
-                    <span>CUT HERE</span>
+            {isCadaver ? (
+                <div className="bcs-print-stage p-6 flex flex-col items-center gap-2">
+                    <FormBcsF02 slip={slip} />
+                    <div className="bcs-cut-divider bcs-cadaver-divider" aria-hidden="true">
+                        <span>CUT HERE</span>
+                    </div>
+                    <FormBcsF02 slip={slip} />
+                    <div className="bcs-cut-divider bcs-cadaver-divider" aria-hidden="true">
+                        <span>CUT HERE</span>
+                    </div>
+                    <FormBcsF02 slip={slip} />
                 </div>
-                <FormBcsF01 slip={slip} />
-            </div>
+            ) : (
+                <div className="bcs-print-stage p-6 flex flex-col items-center gap-3">
+                    <FormBcsF01 slip={slip} />
+                    <div className="bcs-cut-divider" aria-hidden="true">
+                        <span>CUT HERE</span>
+                    </div>
+                    <FormBcsF01 slip={slip} />
+                </div>
+            )}
         </div>
     );
 }

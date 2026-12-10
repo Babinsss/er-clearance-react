@@ -799,4 +799,97 @@ class DischargeSlipWorkflowTest extends TestCase
         $this->assertDatabaseMissing('discharge_slip_logs', ['discharge_slip_id' => $slip->id]);
         $this->assertSame('Cleared', $tx->fresh()->overall_status);
     }
+
+    public function test_cadaver_release_slip_f02_lifecycle_quick_print_and_filtering(): void
+    {
+        Carbon::setTestNow(Carbon::create(2026, 12, 10, 9, 0, 0, 'Asia/Manila'));
+
+        $billingUser = $this->createBillingPilotUser();
+
+        // Issue F02 Cadaver Release slip directly (does not require PhilHealth checkboxes)
+        $res = $this->actingAs($billingUser)
+            ->postJson('/discharge-slips', [
+                'form_type' => DischargeSlip::FORM_CADAVER,
+                'hospital_number' => '131999',
+                'enccode' => 'ENC-CAD-1',
+                'patient_name' => 'DELA CRUZ, ROBERTO A.',
+                'ward_room' => 'MEDICAL WARD / ROOM 2 / BED 1',
+                'slip_date' => '2026-12-10',
+                'billing_staff_name' => 'BILLING STAFF',
+                'status' => DischargeSlip::STATUS_DISCHARGED,
+            ])
+            ->assertCreated();
+
+        $cadaverSlip = DischargeSlip::firstOrFail();
+        $this->assertSame('BCS-F02-2026-00001', $cadaverSlip->slip_number);
+        $this->assertSame(DischargeSlip::FORM_CADAVER, $cadaverSlip->form_type);
+        $this->assertSame('DIED', $cadaverSlip->disposition);
+        $this->assertSame(DischargeSlip::STATUS_DISCHARGED, $cadaverSlip->status);
+
+        // Quick-print F02 for a deceased ClearanceTransaction patient creates F02 without overwriting F01
+        $tx = ClearanceTransaction::create([
+            'enccode' => 'ENC-DIED-QP',
+            'hospital_number' => '000000000132001',
+            'patient_name' => 'REYES, ANTONIO B.',
+            'room_ward' => 'ICU',
+            'disposition' => 'Died',
+            'overall_status' => 'Cleared',
+            'encoded_by' => 'ICU Nurse',
+        ]);
+
+        $this->actingAs($billingUser)
+            ->get('/discharge-slips/quick-print?enccode=ENC-DIED-QP&hospital_number=000000000132001&form_type=F02&autoprint=1')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Billing/PrintDischargeSlip')
+                ->where('slip.form_type', DischargeSlip::FORM_CADAVER)
+                ->where('slip.disposition', 'DIED')
+                ->where('slip.status', DischargeSlip::STATUS_DISCHARGED)
+                ->where('slip.billing_discharge_date', null)
+            );
+
+        // Also issuing an F01 for the same enccode is tracked separately under F01
+        DischargeSlip::create([
+            'slip_number' => DischargeSlip::nextSlipNumber(DischargeSlip::FORM_DISCHARGE),
+            'form_type' => DischargeSlip::FORM_DISCHARGE,
+            'hospital_number' => $tx->hospital_number,
+            'enccode' => $tx->enccode,
+            'patient_name' => $tx->patient_name,
+            'ward_room' => $tx->room_ward,
+            'slip_date' => '2026-12-10',
+            'is_philhealth' => true,
+            'is_non_philhealth' => false,
+            'billing_user_id' => $billingUser->id,
+            'billing_staff_name' => 'BILLING STAFF',
+            'disposition' => 'DIED',
+            'status' => DischargeSlip::STATUS_DISCHARGED,
+        ]);
+
+        // Filter Masterlist and Report by form_type=F02 vs all
+        $this->actingAs($billingUser)
+            ->getJson('/discharge-slips?form_type=F02')
+            ->assertOk()
+            ->assertJsonCount(2, 'slips');
+
+        $this->actingAs($billingUser)
+            ->get('/discharge-slips/report?period=today')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Billing/PrintDischargeReport')
+                ->has('slips', 3)
+                ->where('meta.summary.total', 3)
+                ->where('meta.summary.f01_count', 1)
+                ->where('meta.summary.f02_count', 2)
+            );
+
+        $this->actingAs($billingUser)
+            ->get('/discharge-slips/report?period=today&form_type=F02')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Billing/PrintDischargeReport')
+                ->has('slips', 2)
+                ->where('meta.form_type', 'F02')
+                ->where('meta.summary.total', 2)
+            );
+    }
 }
