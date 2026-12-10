@@ -230,6 +230,17 @@ export default function Ward({
                                     {patient?.enccode && (
                                         <p className="text-[11px] font-mono text-slate-400 mt-1 uppercase">ENC: {patient.enccode}</p>
                                     )}
+                                    {patient?.ihomis_ward_name && (
+                                        <p className="text-[11px] font-semibold text-slate-600 mt-1">
+                                            iHOMIS Ward: {patient.ihomis_ward_name} ({patient.ihomis_ward_code})
+                                        </p>
+                                    )}
+                                    {!patient?.is_routed && patient?.ward_access_error && (
+                                        <div role="alert" className="mt-2 rounded-md border border-rose-300 bg-rose-50 px-2.5 py-2 text-xs text-rose-900">
+                                            <p className="font-bold">Ward Access Restricted</p>
+                                            <p className="text-[11px] text-rose-800 mt-0.5">{patient.ward_access_error}</p>
+                                        </div>
+                                    )}
                                     {hasSearchedNoMatch && (
                                         <div role="status" className="mt-2 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
                                             <p className="font-bold">No iHOMIS encounter found</p>
@@ -416,7 +427,7 @@ export default function Ward({
                             ) : (
                                 <button 
                                     type="submit" 
-                                    disabled={!patient || isRouting}
+                                    disabled={!patient || patient.can_route === false || isRouting}
                                     className="w-full bg-teal-600 hover:bg-teal-700 disabled:bg-slate-400 text-white font-bold py-3 px-4 rounded-lg shadow-sm transition-colors flex items-center justify-center space-x-2 disabled:cursor-not-allowed"
                                 >
                                     {isRouting ? (

@@ -7,6 +7,19 @@ use App\Models\Department;
 
 class DepartmentRoleResolver
 {
+    public const OPEN_CRITICAL_CARE_WARDS = ['ICU', 'NICU'];
+
+    private const DEFAULT_WARD_CODE_MAP = [
+        'surgical ward' => ['FMSUR', 'MLSUR'],
+        'ortho ward' => ['ORW'],
+        'ob ward' => ['OBGYN'],
+        'pedia ward' => ['PDW'],
+        'male medical ward' => ['MEDML'],
+        'female medical ward' => ['MEDFM'],
+        'veterans ward' => ['VTWRD'],
+        'pay ward' => ['PAY', 'WRDEX', 'MISOM', 'MISOF', 'PRIV', 'INF', 'PWRD'],
+    ];
+
     private const LEGACY_COST_CENTERS = [
         'Laboratory',
         'Radiology',
@@ -116,5 +129,113 @@ class DepartmentRoleResolver
         }
 
         return !self::isErWard($deptName) && !self::isOutpatientWard($deptName);
+    }
+
+    /**
+     * @param  array<int, mixed>  $codes
+     * @return array<int, string>
+     */
+    public static function normalizeIhomisWardCodes(array $codes): array
+    {
+        return array_values(array_unique(array_filter(array_map(
+            fn ($code) => strtoupper(trim((string) $code)),
+            $codes
+        ))));
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public static function getAllowedIhomisWardCodes(string $department): array
+    {
+        $clean = trim($department);
+        if ($clean === '') {
+            return [];
+        }
+
+        $deptRecord = Department::where('name', $clean)->first();
+        if ($deptRecord && is_array($deptRecord->ihomis_ward_codes) && !empty($deptRecord->ihomis_ward_codes)) {
+            return self::normalizeIhomisWardCodes($deptRecord->ihomis_ward_codes);
+        }
+
+        return self::DEFAULT_WARD_CODE_MAP[strtolower($clean)] ?? [];
+    }
+
+    public static function isOpenCriticalCareWard(?string $wardCode): bool
+    {
+        return in_array(strtoupper(trim((string) $wardCode)), self::OPEN_CRITICAL_CARE_WARDS, true);
+    }
+
+    public static function evaluateWardAccess(
+        string $targetWard,
+        ?string $toecode,
+        ?string $wardCode,
+        ?string $wardName = null,
+        bool $hasPatroomSchema = true,
+        ?string $admStat = null
+    ): ?string {
+        $cleanToecode = strtoupper(trim((string) $toecode));
+        $cleanWardCode = strtoupper(trim((string) $wardCode));
+        $cleanWardName = trim((string) ($wardName ?: $cleanWardCode));
+        $cleanAdmStat = strtoupper(trim((string) $admStat));
+
+        if (self::isErWard($targetWard)) {
+            if ($cleanToecode === 'OPD') {
+                return 'Patient encounter is Outpatient (OPD), not Emergency Room.';
+            }
+
+            if ($cleanToecode === 'ADM' || ($cleanWardCode !== '' && !in_array($cleanToecode, ['ER', 'ERADM'], true))) {
+                $location = $cleanWardName !== '' ? " to {$cleanWardName}" : '';
+                return "Patient is admitted{$location}, not Emergency Room.";
+            }
+
+            return null;
+        }
+
+        if (self::isOutpatientWard($targetWard)) {
+            if ($cleanToecode !== '' && $cleanToecode !== 'OPD') {
+                if ($cleanWardName !== '') {
+                    return "Patient is admitted to {$cleanWardName}, not Outpatient.";
+                }
+
+                return "Patient encounter ({$cleanToecode}) is not Outpatient.";
+            }
+
+            return null;
+        }
+
+        if (self::isAdmittedWard($targetWard)) {
+            if ($cleanAdmStat === 'I') {
+                return 'Patient admission is already marked discharged in iHOMIS and cannot be routed.';
+            }
+
+            if ($cleanWardCode !== '') {
+                if (self::isOpenCriticalCareWard($cleanWardCode)) {
+                    return null;
+                }
+
+                $allowedCodes = self::getAllowedIhomisWardCodes($targetWard);
+                if (!empty($allowedCodes) && !in_array($cleanWardCode, $allowedCodes, true)) {
+                    return "Patient is admitted to {$cleanWardName} ({$cleanWardCode}), not {$targetWard}.";
+                }
+
+                $deptRecord = Department::where('name', trim($targetWard))->first();
+                if (empty($allowedCodes) && $deptRecord && $deptRecord->category === 'Ward') {
+                    return "{$targetWard} has no iHOMIS ward assigned.";
+                }
+
+                return null;
+            }
+
+            if (in_array($cleanToecode, ['ER', 'OPD'], true)) {
+                return "Patient encounter ({$cleanToecode}) is not admitted to {$targetWard}.";
+            }
+
+            if ($cleanToecode === 'ERADM' && $hasPatroomSchema) {
+                return "Patient is in ER admission ({$cleanToecode}) with no ward room assigned yet.";
+            }
+        }
+
+        return null;
     }
 }

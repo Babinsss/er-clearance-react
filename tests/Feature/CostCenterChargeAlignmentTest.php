@@ -42,11 +42,17 @@ class CostCenterChargeAlignmentTest extends TestCase
             $table->string('toecode')->nullable();
             $table->string('encstat')->nullable();
         });
+        $schema->create('hperson', function (Blueprint $table) {
+            $table->string('hpercode')->primary();
+            $table->string('patlast')->nullable();
+            $table->string('patfirst')->nullable();
+        });
         $schema->create('hadmlog', function (Blueprint $table) {
             $table->string('enccode')->primary();
             $table->string('hpercode');
             $table->string('admdate');
             $table->string('disdate')->nullable();
+            $table->string('admstat')->nullable();
         });
         $schema->create('hdocord', function (Blueprint $table) {
             $table->string('enccode');
@@ -320,5 +326,100 @@ class CostCenterChargeAlignmentTest extends TestCase
             'enccode' => $enc,
             'department' => 'Pharmacy',
         ]);
+    }
+
+    public function test_ward_transaction_routed_under_eradm_still_ignores_uncharged_eradm_orders_when_adm_exists(): void
+    {
+        $user = User::factory()->create(['department' => 'Laboratory']);
+
+        $erEnc = '000031600000000005569012/07/202601:50:40';
+        $admEnc = '000031600000000005569012/07/202601:30:00';
+        $hpercode = '000000000055690';
+
+        ClearanceTransaction::create([
+            'enccode' => $erEnc,
+            'hospital_number' => $hpercode,
+            'patient_name' => 'MATILLANO, KHILLA',
+            'room_ward' => 'OB Ward',
+            'overall_status' => 'Routing in Progress',
+        ]);
+
+        $db = DB::connection('ihomis');
+        $db->table('henctr')->insert([
+            ['enccode' => $erEnc, 'hpercode' => $hpercode, 'encdate' => '2026-12-07 01:50:40', 'toecode' => 'ERADM', 'encstat' => 'I'],
+            ['enccode' => $admEnc, 'hpercode' => $hpercode, 'encdate' => '2026-12-07 01:30:00', 'toecode' => 'ADM', 'encstat' => 'A'],
+        ]);
+        $db->table('hadmlog')->insert([
+            'enccode' => $admEnc,
+            'hpercode' => $hpercode,
+            'admdate' => '2026-12-07 01:30:00',
+            'disdate' => null,
+            'admstat' => 'A',
+        ]);
+        $db->table('hprocm')->insert([
+            ['proccode' => 'LABOR00486', 'procdesc' => 'CBC (CONSIGNMENT)'],
+            ['proccode' => 'LABOR500', 'procdesc' => 'BLOOD TYPING (0073)'],
+        ]);
+        $db->table('hdocord')->insert([
+            ['enccode' => $erEnc, 'dodate' => '2026-12-07 01:59:51', 'orcode' => 'LABO2', 'proccode' => 'LABOR00486', 'pcchrgcod' => null, 'estatus' => 'U', 'ordcon' => 'NEWOR', 'orderupd' => 'ACTIV'],
+            ['enccode' => $erEnc, 'dodate' => '2026-12-07 01:59:51', 'orcode' => 'LABOR', 'proccode' => 'LABOR500', 'pcchrgcod' => null, 'estatus' => 'U', 'ordcon' => 'NEWOR', 'orderupd' => 'ACTIV'],
+            ['enccode' => $admEnc, 'dodate' => '2026-12-07 02:58:51', 'orcode' => 'LABO2', 'proccode' => 'LABOR00486', 'pcchrgcod' => 'L26-026505', 'estatus' => 'S', 'ordcon' => 'NEWOR', 'orderupd' => 'ACTIV'],
+            ['enccode' => $admEnc, 'dodate' => '2026-12-07 02:58:51', 'orcode' => 'LABOR', 'proccode' => 'LABOR500', 'pcchrgcod' => 'L26-026505', 'estatus' => 'S', 'ordcon' => 'NEWOR', 'orderupd' => 'ACTIV'],
+        ]);
+
+        $response = $this->actingAs($user)
+            ->getJson('/clearance-data/fetch?enccode=' . urlencode($erEnc))
+            ->assertOk();
+
+        $labOrders = collect($response->json('labOrders'))->keyBy('item_description');
+        $this->assertCount(2, $labOrders);
+        $this->assertEquals('S', $labOrders['CBC (CONSIGNMENT)']['status']);
+        $this->assertEquals('S', $labOrders['BLOOD TYPING (0073)']['status']);
+    }
+
+    public function test_admitted_ward_lookup_prefers_current_adm_encounter_over_newer_eradm_timestamp(): void
+    {
+        $hpercode = '000000000055690';
+        $erEnc = '000031600000000005569012/07/202601:50:40';
+        $admEnc = '000031600000000005569012/07/202601:30:00';
+        $oldAdmEnc = '000031600000000005569001/20/202208:20:00';
+
+        $db = DB::connection('ihomis');
+        $db->table('hperson')->insert([
+            'hpercode' => $hpercode,
+            'patlast' => 'MATILLANO',
+            'patfirst' => 'KHILLA',
+        ]);
+        $db->table('henctr')->insert([
+            ['enccode' => $erEnc, 'hpercode' => $hpercode, 'encdate' => '2026-12-07 01:50:40', 'toecode' => 'ERADM', 'encstat' => 'I'],
+            ['enccode' => $admEnc, 'hpercode' => $hpercode, 'encdate' => '2026-12-07 01:30:00', 'toecode' => 'ADM', 'encstat' => 'A'],
+            ['enccode' => $oldAdmEnc, 'hpercode' => $hpercode, 'encdate' => '2022-01-20 08:20:00', 'toecode' => 'ADM', 'encstat' => 'I'],
+        ]);
+        $db->table('hadmlog')->insert([
+            ['enccode' => $admEnc, 'hpercode' => $hpercode, 'admdate' => '2026-12-07 01:30:00', 'disdate' => null, 'admstat' => 'A'],
+            ['enccode' => $oldAdmEnc, 'hpercode' => $hpercode, 'admdate' => '2022-01-20 08:20:00', 'disdate' => '2022-01-22 15:30:00', 'admstat' => 'I'],
+        ]);
+
+        // OB Ward lookup prefers the active ADM encounter despite ERADM having a newer encdate
+        $obLookup = \App\Http\Controllers\ClearanceController::lookupPatientForRouting($hpercode, 'OB Ward');
+        $this->assertEquals($admEnc, $obLookup['patient']['enccode']);
+
+        // Emergency Room lookup still gets the latest ERADM encounter
+        $erLookup = \App\Http\Controllers\ClearanceController::lookupPatientForRouting($hpercode, 'Emergency Room');
+        $this->assertEquals($erEnc, $erLookup['patient']['enccode']);
+
+        // Even if the current ADM encounter was just discharged before routing, OB Ward still picks it
+        $db->table('hadmlog')->where('enccode', $admEnc)->update([
+            'admstat' => 'I',
+            'disdate' => '2026-12-10 10:00:00',
+        ]);
+        $dischargedAdmLookup = \App\Http\Controllers\ClearanceController::lookupPatientForRouting($hpercode, 'OB Ward');
+        $this->assertEquals($admEnc, $dischargedAdmLookup['patient']['enccode']);
+
+        // If no current ADM exists, a years-old discharged ADM must not override a new ERADM encounter
+        $db->table('hadmlog')->where('enccode', $admEnc)->delete();
+        $db->table('henctr')->where('enccode', $admEnc)->delete();
+        $fallbackLookup = \App\Http\Controllers\ClearanceController::lookupPatientForRouting($hpercode, 'OB Ward');
+        $this->assertEquals($erEnc, $fallbackLookup['patient']['enccode']);
     }
 }

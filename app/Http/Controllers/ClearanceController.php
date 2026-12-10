@@ -12,6 +12,7 @@ use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use App\Models\ClearanceLog;
 
@@ -349,6 +350,8 @@ class ClearanceController extends Controller
 
         $csrRegex = '/(SYRINGE|MACROSET|MICROSET|CANNULA|VENFLON|GAUZE|GLOVE|TUBE|PACK|NEEDLE|CATH|PLASTER|COTTON|TAPE|CHERRY|BALL|BANDAGE|DRAPE|LANCET|BLADE|SUTURE|DIAPER|UNDERPAD|MASK|GOWN|WATER|STERILE|POVIDONE|ALCOHOL|DRESSING|NSS|SALINE|D5|LR|RINGER|SET|KIT|SWAB|GEL|PUMP|CAP|LINEN|EUROMED)/';
 
+        $hasAdmEncounter = in_array('ADM', $encounterTypes, true);
+
         foreach ($docOrders as $item) {
             $computedStatus = trim(strtoupper($item->status ?? 'U'));
             $ordcon = trim(strtoupper($item->ordcon ?? ''));
@@ -363,7 +366,7 @@ class ClearanceController extends Controller
             $sourceEnccode = trim((string) ($item->source_enccode ?? ''));
             $sourceToecode = $encounterTypes[$sourceEnccode] ?? '';
             $chargeSlip = trim((string) ($item->charge_slip ?? ''));
-            if (!$isErPatient && $sourceEnccode !== '' && $sourceEnccode !== $enccode && $sourceToecode === 'ERADM' && $computedStatus !== 'S' && $chargeSlip === '') {
+            if (!$isErPatient && $sourceEnccode !== '' && ($sourceEnccode !== $enccode || $hasAdmEncounter) && $sourceToecode === 'ERADM' && $computedStatus !== 'S' && $chargeSlip === '') {
                 continue;
             }
 
@@ -1033,6 +1036,25 @@ class ClearanceController extends Controller
         ]);
 
         $existing = ClearanceTransaction::where('enccode', $request->enccode)->first();
+        $alreadyRoutedHere = $existing
+            && $existing->overall_status !== 'Cancelled'
+            && strcasecmp(trim((string) $existing->room_ward), trim((string) $targetWard)) === 0;
+
+        if ($existing && $existing->overall_status !== 'Cancelled' && !$alreadyRoutedHere) {
+            throw ValidationException::withMessages([
+                'enccode' => "This encounter is already routed under {$existing->room_ward}.",
+            ]);
+        }
+
+        if (!$alreadyRoutedHere) {
+            $wardAccessError = self::validateEncounterWardAccess($request->enccode, (string) $targetWard);
+            if ($wardAccessError !== null) {
+                throw ValidationException::withMessages([
+                    'enccode' => $wardAccessError,
+                ]);
+            }
+        }
+
         $initialStatus = ($existing && $existing->overall_status !== 'Cancelled') ? $existing->overall_status : 'Routing in Progress';
 
         $isOecb = (bool) ($request->is_oecb ?? false);
@@ -1142,23 +1164,91 @@ class ClearanceController extends Controller
             return ['patient' => null, 'clearances' => []];
         }
 
-        $encounter = DB::connection('ihomis')->table('henctr')
+        $ihomis = DB::connection('ihomis');
+
+        $candidates = $ihomis->table('henctr')
             ->join('hperson', 'henctr.hpercode', '=', 'hperson.hpercode')
-            ->where('henctr.enccode', $search)
-            ->orWhere('henctr.hpercode', $search)
+            ->where(function ($q) use ($search) {
+                $q->where('henctr.enccode', $search)
+                    ->orWhere('henctr.hpercode', $search);
+            })
             ->orderBy('henctr.encdate', 'desc')
+            ->limit(10)
             ->select([
                 'henctr.enccode',
                 'henctr.hpercode',
+                'henctr.toecode',
+                'henctr.encdate',
                 DB::raw("CONCAT(hperson.patlast, ', ', hperson.patfirst) as full_name"),
             ])
-            ->first();
+            ->get();
 
-        if (!$encounter) {
+        if ($candidates->isEmpty()) {
             return ['patient' => null, 'clearances' => []];
         }
 
+        $encounter = $candidates->first();
+        if (DepartmentRoleResolver::isAdmittedWard($stationDepartment) && $candidates->count() > 1) {
+            // Prefer an active or current-episode ADM encounter over a newer-timestamped ERADM encounter for admitted wards.
+            $admLogs = collect();
+            try {
+                $admLogs = $ihomis->table('hadmlog')
+                    ->whereIn('enccode', $candidates->pluck('enccode')->all())
+                    ->select(['enccode', 'admstat', 'disdate'])
+                    ->get()
+                    ->keyBy('enccode');
+            } catch (\Throwable) {
+                // Allow minimal test schemas that only stub henctr and hperson.
+            }
+
+            $activeAdm = $candidates->first(function ($row) use ($admLogs) {
+                if (strtoupper(trim((string) ($row->toecode ?? ''))) !== 'ADM') {
+                    return false;
+                }
+                $adm = $admLogs->get($row->enccode);
+                return $adm && strtoupper(trim((string) ($adm->admstat ?? ''))) === 'A';
+            });
+
+            if ($activeAdm) {
+                $encounter = $activeAdm;
+            } elseif (strtoupper(trim((string) ($encounter->toecode ?? ''))) === 'ERADM' && !empty($encounter->encdate)) {
+                $latestTs = strtotime((string) $encounter->encdate);
+                $recentAdm = $candidates->first(function ($row) use ($admLogs, $latestTs) {
+                    if (strtoupper(trim((string) ($row->toecode ?? ''))) !== 'ADM') {
+                        return false;
+                    }
+                    $adm = $admLogs->get($row->enccode);
+                    $admDisTs = ($adm && !empty($adm->disdate)) ? strtotime((string) $adm->disdate) : false;
+                    if ($admDisTs !== false && $admDisTs >= $latestTs) {
+                        return true;
+                    }
+                    $admEncTs = !empty($row->encdate) ? strtotime((string) $row->encdate) : false;
+                    return $admEncTs !== false && $admEncTs >= ($latestTs - 48 * 3600);
+                });
+
+                if ($recentAdm) {
+                    $encounter = $recentAdm;
+                }
+            }
+        }
+
         $transaction = ClearanceTransaction::where('enccode', $encounter->enccode)->first();
+        $alreadyRoutedHere = $transaction
+            && $transaction->overall_status !== 'Cancelled'
+            && strcasecmp(trim((string) $transaction->room_ward), trim($stationDepartment)) === 0;
+
+        $wardInfo = self::fetchEncounterWardInfo($ihomis, (string) $encounter->enccode);
+        $admStatus = self::fetchEncounterAdmissionStatus($ihomis, (string) $encounter->enccode);
+        $wardAccessError = $alreadyRoutedHere
+            ? null
+            : DepartmentRoleResolver::evaluateWardAccess(
+                $stationDepartment,
+                $encounter->toecode ?? null,
+                $wardInfo['ward_code'],
+                $wardInfo['ward_name'],
+                $wardInfo['has_schema'],
+                $admStatus
+            );
 
         $stationDeptLower = strtolower(trim($stationDepartment));
         $isErStation = $stationDeptLower === 'emergency room'
@@ -1169,7 +1259,14 @@ class ClearanceController extends Controller
             'enccode' => $encounter->enccode,
             'hpercode' => $encounter->hpercode,
             'name' => $encounter->full_name,
+            'toecode' => $encounter->toecode ? strtoupper(trim((string) $encounter->toecode)) : null,
+            'adm_status' => $admStatus,
+            'ihomis_ward_code' => $wardInfo['ward_code'],
+            'ihomis_ward_name' => $wardInfo['ward_name'],
+            'can_route' => $wardAccessError === null,
+            'ward_access_error' => $wardAccessError,
             'is_routed' => ($transaction && $transaction->overall_status !== 'Cancelled') ? true : false,
+            'routed_ward' => ($transaction && $transaction->overall_status !== 'Cancelled') ? $transaction->room_ward : null,
             'overall_status' => $transaction ? $transaction->overall_status : null,
             'can_reroute' => (bool) (
                 $transaction
@@ -1196,6 +1293,80 @@ class ClearanceController extends Controller
             ->toArray();
 
         return ['patient' => $patient, 'clearances' => $clearances];
+    }
+
+    /**
+     * @return array{has_schema: bool, ward_code: ?string, ward_name: ?string}
+     */
+    private static function fetchEncounterWardInfo($ihomis, string $enccode): array
+    {
+        try {
+            $row = $ihomis->table('hpatroom as pr')
+                ->leftJoin('hward as w', 'pr.wardcode', '=', 'w.wardcode')
+                ->where('pr.enccode', $enccode)
+                ->orderByRaw("CASE WHEN pr.patrmstat = 'A' THEN 0 ELSE 1 END ASC")
+                ->orderByDesc('pr.hprdate')
+                ->orderByDesc('pr.hprtime')
+                ->select(['pr.wardcode', 'w.wardname'])
+                ->first();
+
+            return [
+                'has_schema' => true,
+                'ward_code' => $row?->wardcode ? strtoupper(trim((string) $row->wardcode)) : null,
+                'ward_name' => $row?->wardname ? trim((string) $row->wardname) : null,
+            ];
+        } catch (\Throwable) {
+            return [
+                'has_schema' => false,
+                'ward_code' => null,
+                'ward_name' => null,
+            ];
+        }
+    }
+
+    private static function fetchEncounterAdmissionStatus($ihomis, string $enccode): ?string
+    {
+        try {
+            $adm = $ihomis->table('hadmlog')
+                ->where('enccode', $enccode)
+                ->select('admstat')
+                ->first();
+
+            return $adm && $adm->admstat !== null
+                ? strtoupper(trim((string) $adm->admstat))
+                : null;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    private static function validateEncounterWardAccess(string $enccode, string $targetWard): ?string
+    {
+        try {
+            $ihomis = DB::connection('ihomis');
+            $encRow = $ihomis->table('henctr')
+                ->where('enccode', $enccode)
+                ->select(['enccode', 'toecode'])
+                ->first();
+
+            if (!$encRow) {
+                return null;
+            }
+
+            $wardInfo = self::fetchEncounterWardInfo($ihomis, $enccode);
+            $admStatus = self::fetchEncounterAdmissionStatus($ihomis, $enccode);
+
+            return DepartmentRoleResolver::evaluateWardAccess(
+                $targetWard,
+                $encRow->toecode ?? null,
+                $wardInfo['ward_code'],
+                $wardInfo['ward_name'],
+                $wardInfo['has_schema'],
+                $admStatus
+            );
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     public static function recalculateStatus($enccode, ?ClearanceTransaction $transaction = null, $patientLogs = null)

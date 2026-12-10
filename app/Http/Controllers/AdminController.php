@@ -8,8 +8,10 @@ use App\Models\Holiday;
 use App\Models\ClearanceLog;
 use App\Models\ClearanceTransaction;
 use App\Services\ClearanceTransactionManagementService;
+use App\Services\DepartmentRoleResolver;
 use App\Services\TurnaroundAnalyticsService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 
 class AdminController extends Controller
@@ -39,6 +41,25 @@ class AdminController extends Controller
             ];
         });
         $departments = Department::orderBy('category')->orderBy('name')->get();
+        $ihomisWards = [];
+        try {
+            $ihomisWards = DB::connection('ihomis')
+                ->table('hward')
+                ->orderBy('wardstat')
+                ->orderBy('wardname')
+                ->select(['wardcode', 'wardname', 'wardstat'])
+                ->get()
+                ->map(fn ($w) => [
+                    'wardcode' => strtoupper(trim((string) $w->wardcode)),
+                    'wardname' => trim((string) $w->wardname),
+                    'wardstat' => strtoupper(trim((string) $w->wardstat)),
+                ])
+                ->values()
+                ->all();
+        } catch (\Throwable) {
+            $ihomisWards = [];
+        }
+
         $holidays = Holiday::orderBy('holiday_date', 'asc')
             ->get()
             ->map(fn (Holiday $h) => [
@@ -57,6 +78,7 @@ class AdminController extends Controller
         return Inertia::render('Admin/Index', [
             'staff' => $staff,
             'departments' => $departments,
+            'ihomisWards' => $ihomisWards,
             'holidays' => $holidays,
             'transactions' => $transactions,
         ]);
@@ -126,12 +148,22 @@ class AdminController extends Controller
     {
         if ($request->user()->department !== 'ICT / Admin') abort(403);
 
-        $request->validate([
+        $validated = $request->validate([
             'name' => 'required|string|unique:departments,name',
-            'category' => 'required|string'
+            'category' => 'required|string',
+            'ihomis_ward_codes' => 'nullable|array',
+            'ihomis_ward_codes.*' => 'string|max:30',
         ]);
 
-        Department::create($request->only('name', 'category'));
+        $wardCodes = $validated['category'] === 'Ward'
+            ? DepartmentRoleResolver::normalizeIhomisWardCodes($validated['ihomis_ward_codes'] ?? [])
+            : [];
+
+        Department::create([
+            'name' => $validated['name'],
+            'category' => $validated['category'],
+            'ihomis_ward_codes' => !empty($wardCodes) ? $wardCodes : null,
+        ]);
         return back();
     }
 
@@ -139,12 +171,22 @@ class AdminController extends Controller
     {
         if ($request->user()->department !== 'ICT / Admin') abort(403);
 
-        $request->validate([
+        $validated = $request->validate([
             'name' => 'required|string|unique:departments,name,'.$id,
-            'category' => 'required|string'
+            'category' => 'required|string',
+            'ihomis_ward_codes' => 'nullable|array',
+            'ihomis_ward_codes.*' => 'string|max:30',
         ]);
 
-        Department::findOrFail($id)->update($request->only('name', 'category'));
+        $wardCodes = $validated['category'] === 'Ward'
+            ? DepartmentRoleResolver::normalizeIhomisWardCodes($validated['ihomis_ward_codes'] ?? [])
+            : [];
+
+        Department::findOrFail($id)->update([
+            'name' => $validated['name'],
+            'category' => $validated['category'],
+            'ihomis_ward_codes' => !empty($wardCodes) ? $wardCodes : null,
+        ]);
         return back();
     }
 

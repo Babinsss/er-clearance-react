@@ -47,7 +47,7 @@ function formatHolidayDisplay(dateStr) {
     };
 }
 
-export default function AdminDashboard({ auth, staff = [], departments = [], holidays = [], transactions = [] }) {
+export default function AdminDashboard({ auth, staff = [], departments = [], ihomisWards = [], holidays = [], transactions = [] }) {
     // Default to analytics tab so the chart is the first thing the Admin sees
     const [activeTab, setActiveTab] = useState('analytics'); 
     const [searchTerms, setSearchTerms] = useState({
@@ -122,7 +122,7 @@ export default function AdminDashboard({ auth, staff = [], departments = [], hol
     // Department State
     const [isDeptModalOpen, setIsDeptModalOpen] = useState(false);
     const [editingDept, setEditingDept] = useState(null);
-    const [deptForm, setDeptForm] = useState({ name: '', category: 'Ward' });
+    const [deptForm, setDeptForm] = useState({ name: '', category: 'Ward', ihomis_ward_codes: [] });
     const [deptErrors, setDeptErrors] = useState({});
     const [isSavingDept, setIsSavingDept] = useState(false);
 
@@ -561,10 +561,14 @@ export default function AdminDashboard({ auth, staff = [], departments = [], hol
         setDeptErrors({});
         if (dept) {
             setEditingDept(dept);
-            setDeptForm({ name: dept.name, category: dept.category });
+            setDeptForm({
+                name: dept.name,
+                category: dept.category,
+                ihomis_ward_codes: Array.isArray(dept.ihomis_ward_codes) ? dept.ihomis_ward_codes : [],
+            });
         } else {
             setEditingDept(null);
-            setDeptForm({ name: '', category: 'Ward' });
+            setDeptForm({ name: '', category: 'Ward', ihomis_ward_codes: [] });
         }
         setIsDeptModalOpen(true);
     };
@@ -1158,6 +1162,7 @@ export default function AdminDashboard({ auth, staff = [], departments = [], hol
                                         <tr className="text-slate-500 text-[11px] font-bold uppercase tracking-wider border-b border-slate-200 bg-slate-50">
                                             <th className="p-3.5 pl-6">Department Name</th>
                                             <th className="p-3.5">Category</th>
+                                            <th className="p-3.5">iHOMIS Ward (hward)</th>
                                             <th className="p-3.5 text-right pr-6">Actions</th>
                                         </tr>
                                     )}
@@ -1530,7 +1535,7 @@ export default function AdminDashboard({ auth, staff = [], departments = [], hol
                                     ) : (
                                         filteredDepts.length === 0 ? (
                                             <tr>
-                                                <td colSpan="3" className="p-10 text-center">
+                                                <td colSpan="4" className="p-10 text-center">
                                                     <p className="text-sm font-bold text-slate-700">
                                                         {departments.length === 0
                                                             ? 'No departments or wards found.'
@@ -1568,6 +1573,25 @@ export default function AdminDashboard({ auth, staff = [], departments = [], hol
                                                         }`}>
                                                             {dept.category}
                                                         </span>
+                                                    </td>
+                                                    <td className="p-3.5">
+                                                        {Array.isArray(dept.ihomis_ward_codes) && dept.ihomis_ward_codes.length > 0 ? (
+                                                            <div className="flex flex-wrap gap-1">
+                                                                {dept.ihomis_ward_codes.map((code) => (
+                                                                    <span key={code} className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                                                                        {code}
+                                                                    </span>
+                                                                ))}
+                                                            </div>
+                                                        ) : dept.name === 'Emergency Room' ? (
+                                                            <span className="text-xs text-slate-500 font-medium">ER / ERADM encounters</span>
+                                                        ) : dept.name === 'Outpatient' ? (
+                                                            <span className="text-xs text-slate-500 font-medium">OPD encounters</span>
+                                                        ) : (dept.name === 'ICU' || dept.name === 'NICU') ? (
+                                                            <span className="text-xs text-teal-700 font-medium">All admitted wards</span>
+                                                        ) : (
+                                                            <span className="text-xs text-slate-400">—</span>
+                                                        )}
                                                     </td>
                                                     <td className="p-3.5 pr-6 text-right">
                                                         <button type="button" onClick={() => openDeptModal(dept)} className="text-teal-700 hover:text-teal-900 font-bold text-xs mr-4 transition-colors">EDIT</button>
@@ -1728,6 +1752,39 @@ export default function AdminDashboard({ auth, staff = [], departments = [], hol
                                 </select>
                                 {deptErrors.category && <p className="text-xs text-rose-600 mt-1 font-medium">{deptErrors.category}</p>}
                             </div>
+                            {deptForm.category === 'Ward' && ihomisWards.length > 0 && (
+                                <div>
+                                    <span className="block text-xs font-bold text-slate-600 uppercase mb-1">Mapped iHOMIS Wards (hward)</span>
+                                    <div className="max-h-44 overflow-y-auto border border-slate-200 rounded-lg p-2 space-y-1 bg-slate-50">
+                                        {ihomisWards.map((hw) => {
+                                            const checked = (deptForm.ihomis_ward_codes || []).includes(hw.wardcode);
+                                            return (
+                                                <label key={hw.wardcode} className="flex items-center justify-between gap-2 px-2 py-1 rounded hover:bg-white cursor-pointer text-xs">
+                                                    <span className="flex items-center gap-2">
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={checked}
+                                                            onChange={(e) => {
+                                                                const current = deptForm.ihomis_ward_codes || [];
+                                                                const next = e.target.checked
+                                                                    ? [...current, hw.wardcode]
+                                                                    : current.filter((c) => c !== hw.wardcode);
+                                                                setDeptForm({ ...deptForm, ihomis_ward_codes: next });
+                                                            }}
+                                                            className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                                                        />
+                                                        <span className="font-mono font-bold text-slate-700">{hw.wardcode}</span>
+                                                        <span className="text-slate-600">{hw.wardname}</span>
+                                                    </span>
+                                                    <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${hw.wardstat === 'A' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-500'}`}>
+                                                        {hw.wardstat === 'A' ? 'Active' : 'Inactive'}
+                                                    </span>
+                                                </label>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            )}
                             <div className="pt-4 flex justify-end gap-2 border-t border-slate-100">
                                 <button type="button" disabled={isSavingDept} onClick={() => setIsDeptModalOpen(false)} className="px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-50">Cancel</button>
                                 <button type="submit" disabled={isSavingDept} className="px-4 py-2 text-sm font-bold text-white bg-teal-600 hover:bg-teal-700 rounded-lg shadow-sm transition-colors disabled:opacity-50">
