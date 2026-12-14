@@ -422,4 +422,86 @@ class CostCenterChargeAlignmentTest extends TestCase
         $fallbackLookup = \App\Http\Controllers\ClearanceController::lookupPatientForRouting($hpercode, 'OB Ward');
         $this->assertEquals($erEnc, $fallbackLookup['patient']['enccode']);
     }
+
+    public function test_prescription_status_r_does_not_shadow_served_order_or_reopen_cleared_department(): void
+    {
+        $radioUser = User::factory()->create(['department' => 'Radiology']);
+        $enc = '000031600000000011910712/13/202616:37:57';
+        $hpercode = '000000000119107';
+
+        ClearanceTransaction::create([
+            'enccode' => $enc,
+            'hospital_number' => $hpercode,
+            'patient_name' => 'DE DIOS, MICHAEL',
+            'room_ward' => 'Emergency Room',
+            'overall_status' => 'Routing in Progress',
+        ]);
+
+        $log = ClearanceLog::create([
+            'enccode' => $enc,
+            'department' => 'Radiology',
+            'user_id' => $radioUser->id,
+        ]);
+        $log->created_at = now('Asia/Manila')->subHours(2);
+        $log->save();
+
+        $db = DB::connection('ihomis');
+        $db->table('henctr')->insert([
+            'enccode' => $enc,
+            'hpercode' => $hpercode,
+            'encdate' => now('Asia/Manila')->subHours(3)->format('Y-m-d H:i:s'),
+            'toecode' => 'ER',
+            'encstat' => 'I',
+        ]);
+        $db->table('hprocm')->insert([
+            ['proccode' => 'RADIO00018', 'procdesc' => 'Chest PA Adult(Consignment)0048'],
+            ['proccode' => 'RADIO06934', 'procdesc' => 'KUB ULTRASOUND'],
+        ]);
+        $db->table('hdocord')->insert([
+            // Older Prescription (R) order + newer Served (S) order -> Served must win
+            ['enccode' => $enc, 'dodate' => now('Asia/Manila')->subHours(2)->format('Y-m-d H:i:s'), 'orcode' => 'RAD3', 'proccode' => 'RADIO00018', 'pcchrgcod' => null, 'estatus' => 'R', 'ordcon' => 'NEWOR', 'orderupd' => 'ACTIV'],
+            ['enccode' => $enc, 'dodate' => now('Asia/Manila')->subHour()->format('Y-m-d H:i:s'), 'orcode' => 'RAD3', 'proccode' => 'RADIO00018', 'pcchrgcod' => 'R26-015669', 'estatus' => 'S', 'ordcon' => 'NEWOR', 'orderupd' => 'ACTIV'],
+            // Standalone Prescription (R) order placed after clearing -> stays R and does not reopen clearance
+            ['enccode' => $enc, 'dodate' => now('Asia/Manila')->subMinutes(10)->format('Y-m-d H:i:s'), 'orcode' => 'RAD3', 'proccode' => 'RADIO06934', 'pcchrgcod' => null, 'estatus' => 'R', 'ordcon' => 'NEWOR', 'orderupd' => 'ACTIV'],
+        ]);
+        $db->table('hdmhdr')->insert([
+            'dmdcomb' => 'RX001',
+            'dmdctr' => '01',
+            'grpcode' => 'G1',
+            'brandname' => 'CEFUROXIME 500MG',
+        ]);
+        $db->table('hrxo')->insert([
+            'enccode' => $enc,
+            'dodate' => now('Asia/Manila')->subMinutes(15)->format('Y-m-d H:i:s'),
+            'dmdcomb' => 'RX001',
+            'estatus' => 'R',
+            'rxostatus' => 'A',
+            'qtybal' => 4,
+            'qtyissued' => 0,
+            'ordcon' => 'NEWOR',
+            'orderupd' => null,
+        ]);
+
+        $response = $this->actingAs($radioUser)
+            ->getJson('/clearance-data/fetch?enccode=' . urlencode($enc))
+            ->assertOk();
+
+        $radioOrders = collect($response->json('radioOrders'))->keyBy('item_description');
+        $this->assertEquals('S', $radioOrders['CHEST PA ADULT(CONSIGNMENT)0048']['status']);
+        $this->assertEquals('R', $radioOrders['KUB ULTRASOUND']['status']);
+
+        $pharmacyOrders = collect($response->json('pharmacyOrders'))->keyBy('item_description');
+        $this->assertEquals('R', $pharmacyOrders['CEFUROXIME 500MG']['status']);
+
+        // Radiology must remain in history (not reopened by the post-clearance Prescription order)
+        $this->actingAs($radioUser)
+            ->get('/')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Dashboard/CostCenter')
+                ->has('pendingPatients', 0)
+                ->has('historyPatients', 1)
+                ->where('historyPatients.0.enccode', $enc)
+            );
+    }
 }

@@ -240,7 +240,7 @@ export default function CostCenter({
 
     const hasUnservedItems = () => {
         const orders = getActiveOrders();
-        return orders.some(item => item.status !== 'S' && item.status !== 'P');
+        return orders.some(item => item.status !== 'S' && item.status !== 'P' && item.status !== 'R');
     };
 
     const handleClearClick = () => {
@@ -1007,6 +1007,10 @@ export default function CostCenter({
                                                         ) : item.status === 'P' ? (
                                                             <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-700 border border-amber-200 tracking-wider">
                                                                 PARTIAL
+                                                            </span>
+                                                        ) : item.status === 'R' ? (
+                                                            <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-sky-100 text-sky-700 border border-sky-200 tracking-wider">
+                                                                PRESCRIPTION
                                                             </span>
                                                         ) : (
                                                             <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-700 border border-rose-200 tracking-wider">

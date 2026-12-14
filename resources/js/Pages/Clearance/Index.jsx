@@ -10,9 +10,11 @@ const StatusBadge = ({ status }) => (
             ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
             : status === 'P'
                 ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                : 'bg-rose-100 text-rose-800 border border-rose-200'
+                : status === 'R'
+                    ? 'bg-sky-100 text-sky-800 border border-sky-200'
+                    : 'bg-rose-100 text-rose-800 border border-rose-200'
     }`}>
-        {status === 'S' ? 'SERVED' : status === 'P' ? 'PARTIAL' : 'UNSERVED'}
+        {status === 'S' ? 'SERVED' : status === 'P' ? 'PARTIAL' : status === 'R' ? 'PRESCRIPTION' : 'UNSERVED'}
     </span>
 );
 
@@ -119,10 +121,11 @@ export default function Index({ enccode, transaction = {}, labOrders = [], cardi
     const [errorDialogMessage, setErrorDialogMessage] = useState('');
 
     useEffect(() => {
-        setIsLabReady(labOrders.length === 0 || labOrders.every(order => order.status === 'S' || order.status === 'P'));
-        setIsCardioReady(cardioOrders.length === 0 || cardioOrders.every(order => order.status === 'S' || order.status === 'P'));
-        setIsRadioReady(radioOrders.length === 0 || radioOrders.every(order => order.status === 'S' || order.status === 'P'));
-        setIsPharmacyReady(pharmacyOrders.length === 0 || pharmacyOrders.every(order => order.status === 'S' || order.status === 'P'));
+        const isOrderReady = (order) => order.status === 'S' || order.status === 'P' || order.status === 'R';
+        setIsLabReady(labOrders.length === 0 || labOrders.every(isOrderReady));
+        setIsCardioReady(cardioOrders.length === 0 || cardioOrders.every(isOrderReady));
+        setIsRadioReady(radioOrders.length === 0 || radioOrders.every(isOrderReady));
+        setIsPharmacyReady(pharmacyOrders.length === 0 || pharmacyOrders.every(isOrderReady));
     }, [labOrders, cardioOrders, radioOrders, pharmacyOrders]);
 
     // Triggers the beautiful UI modal instead of the browser alert

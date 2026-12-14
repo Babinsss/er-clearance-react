@@ -436,7 +436,9 @@ class ClearanceController extends Controller
             $majorCategory = trim($item->major_category ?? '');
             $isPharma = strtoupper(trim($item->is_pharma ?? ''));
 
-            if ($balance <= 0 && $computedStatus !== 'P') {
+            if ($computedStatus === 'R') {
+                // Prescription orders are fulfilled externally and do not block clearance.
+            } elseif ($balance <= 0 && $computedStatus !== 'P') {
                 $computedStatus = 'S';
             } elseif ($issued > 0 || $computedStatus === 'P') {
                 if ($balance > 0) {
@@ -552,6 +554,7 @@ class ClearanceController extends Controller
                 $rank = fn ($item) => match ($item['status'] ?? 'U') {
                     'S' => 2,
                     'P' => 1,
+                    'R' => 3,
                     default => 0,
                 };
                 $cmp = $rank($a) <=> $rank($b);
@@ -681,7 +684,7 @@ class ClearanceController extends Controller
                 $hasNewUnserved = collect($deptItems)->contains(function ($item) use ($clearedAtStr) {
                     $status = $item['status'] ?? 'U';
                     $datelog = (string) ($item['datelog'] ?? '');
-                    return $status !== 'S' && $status !== 'P' && $datelog !== '' && $datelog > $clearedAtStr;
+                    return !in_array($status, ['S', 'P', 'R'], true) && $datelog !== '' && $datelog > $clearedAtStr;
                 });
 
                 if ($hasNewUnserved) {
