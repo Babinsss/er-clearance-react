@@ -250,7 +250,8 @@ class AdminController extends Controller
         $requiredDepartments = BillingController::getRequiredDepartmentsForWard(
             $tx->room_ward,
             (bool) $tx->requires_or,
-            (bool) $tx->requires_nicu
+            (bool) $tx->requires_nicu,
+            (bool) $tx->requires_hdu
         );
 
         $existingLogs = ClearanceLog::where('enccode', $tx->enccode)->get();

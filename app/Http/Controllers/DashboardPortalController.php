@@ -181,6 +181,7 @@ class DashboardPortalController extends Controller
             $hduWards = ['Outpatient', 'Outpatient Department', 'OPD', 'Hemodialysis Ward', 'Hemodialysis', 'Dialysis Unit', 'Dialysis'];
             foreach ([$activeQuery, $completedQuery] as $q) {
                 $q->where(function ($sub) use ($hduWards) {
+                    $sub->where('requires_hdu', true);
                     foreach ($hduWards as $w) {
                         $sub->orWhere('room_ward', 'like', "%{$w}%");
                     }

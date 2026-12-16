@@ -69,6 +69,7 @@ class ClearanceTransactionManagementService
             'oxygen_remarks' => 'nullable|string',
             'requires_or' => 'nullable|boolean',
             'requires_nicu' => 'nullable|boolean',
+            'requires_hdu' => 'nullable|boolean',
         ]);
     }
 
@@ -103,6 +104,7 @@ class ClearanceTransactionManagementService
                 'oxygen_remarks' => ($validated['has_oxygen'] ?? false) ? $validated['oxygen_remarks'] : null,
                 'requires_or' => $allowsAdditionalClearance && (bool) ($validated['requires_or'] ?? false),
                 'requires_nicu' => $allowsAdditionalClearance && (bool) ($validated['requires_nicu'] ?? false),
+                'requires_hdu' => $allowsAdditionalClearance && (bool) ($validated['requires_hdu'] ?? false),
             ]);
 
             if ($newStatus === 'Cancelled') {

@@ -291,7 +291,7 @@ export default function CostCenterWardRoutingWorkspace({
                         </div>
                     ) : (
                         filteredDisplayQueue.map((tx, idx) => {
-                            const requiredDepts = getRequiredDepartments(tx.room_ward, Boolean(tx.requires_or), Boolean(tx.requires_nicu));
+                            const requiredDepts = getRequiredDepartments(tx.room_ward, Boolean(tx.requires_or), Boolean(tx.requires_nicu), Boolean(tx.requires_hdu));
                             const gridColsClass = requiredDepts.length >= 6 ? 'md:grid-cols-3 lg:grid-cols-6' : 'md:grid-cols-5';
                             const activeRemarks = requiredDepts
                                 .filter((dept) => !isDepartmentCleared(tx.cleared_departments, dept))

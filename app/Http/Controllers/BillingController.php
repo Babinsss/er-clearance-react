@@ -31,7 +31,7 @@ class BillingController extends Controller
     /**
      * Determine required cost centers for a given originating ward and optional routing toggles.
      */
-    public static function getRequiredDepartmentsForWard(?string $wardName, bool $requiresOr = false, bool $requiresNicu = false): array
+    public static function getRequiredDepartmentsForWard(?string $wardName, bool $requiresOr = false, bool $requiresNicu = false, bool $requiresHdu = false): array
     {
         $wardStr = strtolower(trim($wardName ?? ''));
         $isEr = $wardStr === 'emergency room' || $wardStr === 'er' || str_contains($wardStr, 'emergency');
@@ -62,6 +62,10 @@ class BillingController extends Controller
 
             if ($requiresNicu && !$isNicuWard && !in_array('NICU', $required, true)) {
                 $required[] = 'NICU';
+            }
+
+            if ($requiresHdu && !in_array('HDU', $required, true)) {
+                $required[] = 'HDU';
             }
         }
 
@@ -205,7 +209,8 @@ class BillingController extends Controller
             $reqDepts = self::getRequiredDepartmentsForWard(
                 $tx->room_ward,
                 (bool) $tx->requires_or,
-                (bool) $tx->requires_nicu
+                (bool) $tx->requires_nicu,
+                (bool) $tx->requires_hdu
             );
             $pLogs = $routedLogs->get($tx->enccode, collect());
             $pRemarks = $routedRemarks->get($tx->enccode, collect());
@@ -306,6 +311,7 @@ class BillingController extends Controller
                 'oxygen_remarks' => $tx->oxygen_remarks,
                 'requires_or' => (bool) $tx->requires_or,
                 'requires_nicu' => (bool) $tx->requires_nicu,
+                'requires_hdu' => (bool) $tx->requires_hdu,
                 'encoded_by' => $tx->encoded_by,
                 'routed_at' => $tx->created_at->toIso8601String(),
                 'created_at' => $tx->created_at->toIso8601String(),
@@ -549,7 +555,8 @@ class BillingController extends Controller
         $required = self::getRequiredDepartmentsForWard(
             $tx->room_ward,
             (bool) $tx->requires_or,
-            (bool) $tx->requires_nicu
+            (bool) $tx->requires_nicu,
+            (bool) $tx->requires_hdu
         );
 
         if (!in_array('Credit and Collection', $required, true)) {
@@ -804,7 +811,8 @@ class BillingController extends Controller
             $reqDepts = self::getRequiredDepartmentsForWard(
                 $tx->room_ward,
                 (bool) $tx->requires_or,
-                (bool) $tx->requires_nicu
+                (bool) $tx->requires_nicu,
+                (bool) $tx->requires_hdu
             );
             $txLogs = $logsByEnccode->get($tx->enccode, collect());
             $stationTurnarounds = [];

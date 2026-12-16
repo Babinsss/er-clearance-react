@@ -30,6 +30,7 @@ class ClearanceTransaction extends Model
         'oxygen_remarks',
         'requires_or',
         'requires_nicu',
+        'requires_hdu',
         'encoded_by',
         'billing_received_at',
         'billing_received_by',
@@ -45,5 +46,6 @@ class ClearanceTransaction extends Model
         'has_oxygen' => 'boolean',
         'requires_or' => 'boolean',
         'requires_nicu' => 'boolean',
+        'requires_hdu' => 'boolean',
     ];
 }

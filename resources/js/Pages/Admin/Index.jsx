@@ -153,6 +153,7 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
         oxygen_remarks: '',
         requires_or: false,
         requires_nicu: false,
+        requires_hdu: false,
     });
     const [isSavingPatient, setIsSavingPatient] = useState(false);
 
@@ -311,6 +312,7 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
         if (patientFlagFilter === 'oxygen' && !tx.has_oxygen) return false;
         if (patientFlagFilter === 'or' && !tx.requires_or) return false;
         if (patientFlagFilter === 'nicu' && !tx.requires_nicu) return false;
+        if (patientFlagFilter === 'hdu' && !tx.requires_hdu) return false;
         return true;
     });
 
@@ -455,6 +457,7 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
             oxygen_remarks: tx.oxygen_remarks || '',
             requires_or: Boolean(tx.requires_or),
             requires_nicu: Boolean(tx.requires_nicu),
+            requires_hdu: Boolean(tx.requires_hdu),
         });
     };
 
@@ -470,6 +473,7 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
             oxygen_remarks: patientEditForm.has_oxygen ? patientEditForm.oxygen_remarks : null,
             requires_or: Boolean(patientEditForm.requires_or),
             requires_nicu: Boolean(patientEditForm.requires_nicu),
+            requires_hdu: Boolean(patientEditForm.requires_hdu),
         }, {
             preserveScroll: true,
             onSuccess: () => {
@@ -913,6 +917,7 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                     <option value="oxygen">Oxygen</option>
                                     <option value="or">+ OR</option>
                                     <option value="nicu">Baby / NICU</option>
+                                    <option value="hdu">+ HDU</option>
                                 </select>
                             </div>
 
@@ -1228,6 +1233,11 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                                             {tx.requires_nicu ? (
                                                                 <span className="bg-sky-100 text-sky-800 text-[11px] font-bold px-1.5 py-0.5 rounded border border-sky-300">
                                                                     Baby / NICU
+                                                                </span>
+                                                            ) : null}
+                                                            {tx.requires_hdu ? (
+                                                                <span className="bg-indigo-100 text-indigo-800 text-[11px] font-bold px-1.5 py-0.5 rounded border border-indigo-300">
+                                                                    + HDU
                                                                 </span>
                                                             ) : null}
                                                         </div>

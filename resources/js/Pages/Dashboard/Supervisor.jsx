@@ -52,6 +52,7 @@ export default function SupervisorDashboard({ transactions = [], wards = [] }) {
         oxygen_remarks: '',
         requires_or: false,
         requires_nicu: false,
+        requires_hdu: false,
     });
     const [isSaving, setIsSaving] = useState(false);
     const [formErrors, setFormErrors] = useState({});
@@ -282,6 +283,7 @@ export default function SupervisorDashboard({ transactions = [], wards = [] }) {
             oxygen_remarks: tx.oxygen_remarks || '',
             requires_or: Boolean(tx.requires_or),
             requires_nicu: Boolean(tx.requires_nicu),
+            requires_hdu: Boolean(tx.requires_hdu),
         });
     };
 
@@ -298,6 +300,7 @@ export default function SupervisorDashboard({ transactions = [], wards = [] }) {
             oxygen_remarks: patientForm.has_oxygen ? patientForm.oxygen_remarks : null,
             requires_or: Boolean(patientForm.requires_or),
             requires_nicu: Boolean(patientForm.requires_nicu),
+            requires_hdu: Boolean(patientForm.requires_hdu),
         }, {
             preserveScroll: true,
             onSuccess: () => {
@@ -582,7 +585,7 @@ export default function SupervisorDashboard({ transactions = [], wards = [] }) {
                                     </tr>
                                 ) : (
                                     pagedTransactions.map((tx) => {
-                                        const requiredDepts = getRequiredDepartments(tx.room_ward, Boolean(tx.requires_or), Boolean(tx.requires_nicu));
+                                        const requiredDepts = getRequiredDepartments(tx.room_ward, Boolean(tx.requires_or), Boolean(tx.requires_nicu), Boolean(tx.requires_hdu));
                                         const clearedList = requiredDepts.filter((d) => isDepartmentCleared(tx.cleared_departments, d));
                                         const pendingList = requiredDepts.filter((d) => !isDepartmentCleared(tx.cleared_departments, d));
                                         const totalRequired = requiredDepts.length || 1;
@@ -684,7 +687,7 @@ export default function SupervisorDashboard({ transactions = [], wards = [] }) {
                                                         Disposition: <span className="font-bold text-slate-900">{tx.disposition || 'Not specified'}</span>
                                                     </div>
 
-                                                    {(tx.is_oecb || tx.has_oxygen || tx.requires_or || tx.requires_nicu) && (
+                                                    {(tx.is_oecb || tx.has_oxygen || tx.requires_or || tx.requires_nicu || tx.requires_hdu) && (
                                                         <div className="flex flex-wrap gap-1 mt-1.5">
                                                             {tx.is_oecb ? (
                                                                 <span className="bg-amber-100 text-amber-900 text-[11px] font-bold px-1.5 py-0.5 rounded border border-amber-300">
@@ -704,6 +707,11 @@ export default function SupervisorDashboard({ transactions = [], wards = [] }) {
                                                             {tx.requires_nicu ? (
                                                                 <span className="bg-sky-100 text-sky-900 text-[11px] font-bold px-1.5 py-0.5 rounded border border-sky-300">
                                                                     Baby / NICU
+                                                                </span>
+                                                            ) : null}
+                                                            {tx.requires_hdu ? (
+                                                                <span className="bg-indigo-100 text-indigo-900 text-[11px] font-bold px-1.5 py-0.5 rounded border border-indigo-300">
+                                                                    + HDU
                                                                 </span>
                                                             ) : null}
                                                         </div>

@@ -47,7 +47,7 @@ export function formatArrivalInputValue(value, wardStr) {
     return `${datePart}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export function getRequiredDepartments(wardStr, requiresOr = false, requiresNicu = false) {
+export function getRequiredDepartments(wardStr, requiresOr = false, requiresNicu = false, requiresHdu = false) {
     const base = ['Pharmacy', 'Laboratory', 'Radiology', 'Cardio Pulmo', 'CSR'];
     const ward = (wardStr || '').toLowerCase().trim();
     const isEr = ward === 'emergency room' || ward === 'er' || ward.includes('emergency');
@@ -82,6 +82,10 @@ export function getRequiredDepartments(wardStr, requiresOr = false, requiresNicu
 
         if (requiresNicu && !isNicuWard && !depts.includes('NICU')) {
             depts.push('NICU');
+        }
+
+        if (requiresHdu && !depts.includes('HDU')) {
+            depts.push('HDU');
         }
     }
 

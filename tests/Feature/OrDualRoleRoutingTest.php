@@ -94,6 +94,7 @@ class OrDualRoleRoutingTest extends TestCase
                 'oxygen_remarks' => '1 tank used',
                 'requires_or' => true,
                 'requires_nicu' => true,
+                'requires_hdu' => true,
             ])
             ->assertRedirect();
 
@@ -108,9 +109,10 @@ class OrDualRoleRoutingTest extends TestCase
         $this->assertTrue($tx->has_oxygen);
         $this->assertFalse($tx->requires_or);
         $this->assertFalse($tx->requires_nicu);
+        $this->assertFalse($tx->requires_hdu);
         $this->assertSame('Routing in Progress', $tx->overall_status);
 
-        $required = BillingController::getRequiredDepartmentsForWard($tx->room_ward, $tx->requires_or, $tx->requires_nicu);
+        $required = BillingController::getRequiredDepartmentsForWard($tx->room_ward, $tx->requires_or, $tx->requires_nicu, $tx->requires_hdu);
         $this->assertSame(['Pharmacy', 'Laboratory', 'Radiology', 'Cardio Pulmo', 'CSR'], $required);
 
         foreach ($required as $dept) {
@@ -145,6 +147,7 @@ class OrDualRoleRoutingTest extends TestCase
                 'procedure_type' => 'Should be ignored for Outpatient',
                 'requires_or' => true,
                 'requires_nicu' => true,
+                'requires_hdu' => true,
             ])
             ->assertRedirect();
 
@@ -157,9 +160,10 @@ class OrDualRoleRoutingTest extends TestCase
         $this->assertNull($tx->procedure_type);
         $this->assertFalse($tx->requires_or);
         $this->assertFalse($tx->requires_nicu);
+        $this->assertFalse($tx->requires_hdu);
         $this->assertSame('Routing in Progress', $tx->overall_status);
 
-        $required = BillingController::getRequiredDepartmentsForWard($tx->room_ward, $tx->requires_or, $tx->requires_nicu);
+        $required = BillingController::getRequiredDepartmentsForWard($tx->room_ward, $tx->requires_or, $tx->requires_nicu, $tx->requires_hdu);
         $this->assertSame(['Pharmacy', 'Laboratory', 'Radiology', 'Cardio Pulmo', 'CSR', 'HDU'], $required);
 
         // HDU clearing its own cost center is not enough until the other 5 clear

@@ -375,6 +375,35 @@ export default function Ward({
                                     <span className="w-4 h-4 rounded-full bg-white shadow-sm"></span>
                                 </span>
                             </button>
+
+                            {/* HDU CLEARANCE TOGGLE */}
+                            <button
+                                type="button"
+                                aria-pressed={Boolean(form.requires_hdu)}
+                                onClick={() => setForm(prev => ({ ...prev, requires_hdu: !prev.requires_hdu }))}
+                                className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg border text-left transition-all ${
+                                    form.requires_hdu
+                                        ? 'bg-indigo-50 border-indigo-500 text-indigo-900 ring-1 ring-indigo-500 shadow-sm'
+                                        : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                                }`}
+                            >
+                                <div className="min-w-0">
+                                    <div className="text-xs font-extrabold uppercase tracking-wide flex items-center gap-1.5">
+                                        <span>Clear in HDU</span>
+                                    </div>
+                                    <p className="text-[11px] text-slate-500 leading-tight mt-0.5">
+                                        Hemodialysis Unit clearance (e.g. Dialysis / CKD)
+                                    </p>
+                                </div>
+                                <span
+                                    aria-hidden="true"
+                                    className={`shrink-0 inline-flex items-center w-10 h-5 rounded-full p-0.5 transition-colors ${
+                                        form.requires_hdu ? 'bg-indigo-600 justify-end' : 'bg-slate-300 justify-start'
+                                    }`}
+                                >
+                                    <span className="w-4 h-4 rounded-full bg-white shadow-sm"></span>
+                                </span>
+                            </button>
                         </div>
                         )}
 
@@ -640,7 +669,7 @@ export default function Ward({
                             </div>
                         ) : (
                             filteredDisplayQueue.map((tx, idx) => {
-                                const requiredDepts = getRequiredDepartments(tx.room_ward, Boolean(tx.requires_or), Boolean(tx.requires_nicu));
+                                const requiredDepts = getRequiredDepartments(tx.room_ward, Boolean(tx.requires_or), Boolean(tx.requires_nicu), Boolean(tx.requires_hdu));
                                 const gridColsClass = requiredDepts.length >= 8
                                     ? 'md:grid-cols-4 lg:grid-cols-4 xl:grid-cols-8'
                                     : requiredDepts.length === 7
@@ -670,6 +699,9 @@ export default function Ward({
                                                     )}
                                                     {tx.requires_nicu && (
                                                         <span className="bg-sky-100 text-sky-800 text-[11px] font-bold px-2 py-0.5 rounded border border-sky-300">Baby / NICU</span>
+                                                    )}
+                                                    {tx.requires_hdu && (
+                                                        <span className="bg-indigo-100 text-indigo-800 text-[11px] font-bold px-2 py-0.5 rounded border border-indigo-300">+ HDU</span>
                                                     )}
                                                     {Number(tx.reroute_count) > 0 && (
                                                         <span className="bg-amber-100 text-amber-900 text-[11px] font-bold px-2 py-0.5 rounded border border-amber-300">

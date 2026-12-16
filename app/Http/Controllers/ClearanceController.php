@@ -1036,6 +1036,7 @@ class ClearanceController extends Controller
             'oxygen_remarks' => 'nullable|string',
             'requires_or' => 'nullable|boolean',
             'requires_nicu' => 'nullable|boolean',
+            'requires_hdu' => 'nullable|boolean',
         ]);
 
         $existing = ClearanceTransaction::where('enccode', $request->enccode)->first();
@@ -1095,6 +1096,7 @@ class ClearanceController extends Controller
                 'oxygen_remarks' => $request->oxygen_remarks,
                 'requires_or' => $allowsAdditionalClearance && (bool) ($request->requires_or ?? false),
                 'requires_nicu' => $allowsAdditionalClearance && (bool) ($request->requires_nicu ?? false),
+                'requires_hdu' => $allowsAdditionalClearance && (bool) ($request->requires_hdu ?? false),
                 'encoded_by' => $request->user()->name,
             ]
         );
@@ -1289,6 +1291,7 @@ class ClearanceController extends Controller
             'diagnosis' => $transaction ? ($transaction->diagnosis ?? '') : '',
             'requires_or' => (bool) ($transaction->requires_or ?? false),
             'requires_nicu' => (bool) ($transaction->requires_nicu ?? false),
+            'requires_hdu' => (bool) ($transaction->requires_hdu ?? false),
         ];
 
         $clearances = ClearanceLog::where('enccode', $encounter->enccode)
@@ -1387,7 +1390,8 @@ class ClearanceController extends Controller
         $requiredDepartments = BillingController::getRequiredDepartmentsForWard(
             $transaction->room_ward,
             (bool) $transaction->requires_or,
-            (bool) $transaction->requires_nicu
+            (bool) $transaction->requires_nicu,
+            (bool) $transaction->requires_hdu
         );
 
         $patientLogs ??= ClearanceLog::where('enccode', $enccode)->get();

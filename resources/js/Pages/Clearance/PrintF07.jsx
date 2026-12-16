@@ -57,7 +57,7 @@ export default function PrintF07({ transaction = {}, logs = [] }) {
         if ((isAdmitted && Boolean(transaction?.requires_nicu)) || hasLogFor('NICU')) {
             depts.push('NICU');
         }
-        if (isOutpatient || hasLogFor('HDU')) {
+        if (isOutpatient || (isAdmitted && Boolean(transaction?.requires_hdu)) || hasLogFor('HDU')) {
             depts.push('HDU');
         }
 

@@ -13,7 +13,7 @@ function createEmptyForm(searchQuery = '', patient = null, targetWard = '', incl
         procedure_type: '',
         has_oxygen: '',
         oxygen_remarks: '',
-        ...(includeAdditionalClearance ? { requires_or: false, requires_nicu: false } : {}),
+        ...(includeAdditionalClearance ? { requires_or: false, requires_nicu: false, requires_hdu: false } : {}),
     };
 }
 
@@ -80,6 +80,7 @@ export default function useWardRoutingForm({
                         ? {
                             requires_or: Boolean(patient.requires_or),
                             requires_nicu: Boolean(patient.requires_nicu),
+                            requires_hdu: Boolean(patient.requires_hdu),
                         }
                         : {}),
                 }));
@@ -98,7 +99,7 @@ export default function useWardRoutingForm({
                     procedure_type: '',
                     has_oxygen: '',
                     oxygen_remarks: '',
-                    ...(includeAdditionalClearance ? { requires_or: false, requires_nicu: false } : {}),
+                    ...(includeAdditionalClearance ? { requires_or: false, requires_nicu: false, requires_hdu: false } : {}),
                 }));
             }
             prevPatientCode.current = null;
@@ -150,6 +151,7 @@ export default function useWardRoutingForm({
         if (includeAdditionalClearance) {
             payload.requires_or = Boolean(form.requires_or);
             payload.requires_nicu = Boolean(form.requires_nicu);
+            payload.requires_hdu = Boolean(form.requires_hdu);
         }
 
         router.post('/transactions', payload, {

@@ -29,7 +29,7 @@ class AdditionalClearanceRoutingTest extends TestCase
             'LR/DR',
         ], $obDefault);
 
-        $obWithOrAndNicu = BillingController::getRequiredDepartmentsForWard('OB Ward', true, true);
+        $obWithAllToggles = BillingController::getRequiredDepartmentsForWard('OB Ward', true, true, true);
         $this->assertEquals([
             'Pharmacy',
             'Laboratory',
@@ -40,9 +40,10 @@ class AdditionalClearanceRoutingTest extends TestCase
             'LR/DR',
             'OR',
             'NICU',
-        ], $obWithOrAndNicu);
+            'HDU',
+        ], $obWithAllToggles);
 
-        $erWithToggles = BillingController::getRequiredDepartmentsForWard('Emergency Room', true, true);
+        $erWithToggles = BillingController::getRequiredDepartmentsForWard('Emergency Room', true, true, true);
         $this->assertEquals([
             'Pharmacy',
             'Laboratory',
@@ -51,7 +52,7 @@ class AdditionalClearanceRoutingTest extends TestCase
             'CSR',
         ], $erWithToggles);
 
-        $outpatientWithToggles = BillingController::getRequiredDepartmentsForWard('Outpatient', true, true);
+        $outpatientWithToggles = BillingController::getRequiredDepartmentsForWard('Outpatient', true, true, true);
         $this->assertEquals([
             'Pharmacy',
             'Laboratory',
@@ -61,9 +62,13 @@ class AdditionalClearanceRoutingTest extends TestCase
             'HDU',
         ], $outpatientWithToggles);
 
-        $nicuWard = BillingController::getRequiredDepartmentsForWard('NICU', true, true);
+        $nicuWard = BillingController::getRequiredDepartmentsForWard('NICU', true, true, true);
         $this->assertNotContains('NICU', $nicuWard);
         $this->assertContains('OR', $nicuWard);
+        $this->assertContains('HDU', $nicuWard);
+
+        $icuWard = BillingController::getRequiredDepartmentsForWard('ICU', false, false, true);
+        $this->assertContains('HDU', $icuWard);
     }
 
     public function test_er_and_outpatient_ignore_optional_or_and_nicu_toggles_on_routing(): void
@@ -77,12 +82,14 @@ class AdditionalClearanceRoutingTest extends TestCase
                 'disposition' => 'Improved',
                 'requires_or' => true,
                 'requires_nicu' => true,
+                'requires_hdu' => true,
             ])
             ->assertRedirect();
 
         $erTx = ClearanceTransaction::where('enccode', 'ENC-ER-001')->firstOrFail();
         $this->assertFalse($erTx->requires_or);
         $this->assertFalse($erTx->requires_nicu);
+        $this->assertFalse($erTx->requires_hdu);
 
         $opdUser = User::factory()->create(['department' => 'Outpatient']);
         $this->actingAs($opdUser)
@@ -93,12 +100,14 @@ class AdditionalClearanceRoutingTest extends TestCase
                 'disposition' => 'Improved',
                 'requires_or' => true,
                 'requires_nicu' => true,
+                'requires_hdu' => true,
             ])
             ->assertRedirect();
 
         $opdTx = ClearanceTransaction::where('enccode', 'ENC-OPD-001')->firstOrFail();
         $this->assertFalse($opdTx->requires_or);
         $this->assertFalse($opdTx->requires_nicu);
+        $this->assertFalse($opdTx->requires_hdu);
     }
 
     public function test_ob_ward_can_route_with_or_and_nicu_toggles_and_clearance_waits_for_both(): void
@@ -256,13 +265,83 @@ class AdditionalClearanceRoutingTest extends TestCase
                 'overall_status' => 'Routing in Progress',
                 'requires_or' => true,
                 'requires_nicu' => true,
+                'requires_hdu' => true,
             ])
             ->assertRedirect();
 
         $updated = $tx->fresh();
         $this->assertTrue($updated->requires_or);
         $this->assertTrue($updated->requires_nicu);
+        $this->assertTrue($updated->requires_hdu);
         $this->assertSame('Routing in Progress', $updated->overall_status);
+    }
+
+    public function test_admitted_ward_can_route_with_hdu_toggle_and_hdu_queue_includes_and_clears_it(): void
+    {
+        Department::create(['name' => 'HDU', 'category' => 'Cost Center']);
+        $wardUser = User::factory()->create(['department' => 'Male Medical Ward']);
+        $hduUser = User::factory()->create(['department' => 'HDU']);
+
+        $this->actingAs($wardUser)
+            ->post('/transactions', [
+                'enccode' => 'ENC-MED-HDU-01',
+                'hospital_number' => '000000777001',
+                'patient_name' => 'CRUZ, MARIO',
+                'disposition' => 'Improved',
+                'requires_hdu' => true,
+            ])
+            ->assertRedirect();
+
+        $tx = ClearanceTransaction::where('enccode', 'ENC-MED-HDU-01')->firstOrFail();
+        $this->assertTrue($tx->requires_hdu);
+        $this->assertSame('Routing in Progress', $tx->overall_status);
+
+        ClearanceTransaction::create([
+            'enccode' => 'ENC-MED-NO-HDU',
+            'hospital_number' => '000000777002',
+            'patient_name' => 'CRUZ, NO HDU',
+            'room_ward' => 'Male Medical Ward',
+            'overall_status' => 'Routing in Progress',
+            'requires_hdu' => false,
+        ]);
+
+        // HDU queue includes admitted patient with requires_hdu=true and excludes requires_hdu=false
+        $this->actingAs($hduUser)
+            ->get('/')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Dashboard/CostCenter')
+                ->has('pendingPatients', 1)
+                ->where('pendingPatients.0.enccode', 'ENC-MED-HDU-01')
+            );
+
+        // Clear all standard ward stations (still waiting on HDU)
+        foreach (['Pharmacy', 'Laboratory', 'Radiology', 'Cardio Pulmo', 'CSR', 'Credit and Collection'] as $dept) {
+            ClearanceLog::create([
+                'enccode' => 'ENC-MED-HDU-01',
+                'department' => $dept,
+                'user_id' => $wardUser->id,
+            ]);
+        }
+
+        ClearanceController::recalculateStatus('ENC-MED-HDU-01');
+        $this->assertSame('Routing in Progress', $tx->fresh()->overall_status);
+
+        // HDU clears -> overall_status becomes Cleared and moves to HDU history
+        $this->actingAs($hduUser)
+            ->post('/clearance', ['enccode' => 'ENC-MED-HDU-01', 'department' => 'HDU'])
+            ->assertRedirect();
+        $this->assertSame('Cleared', $tx->fresh()->overall_status);
+
+        $this->actingAs($hduUser)
+            ->get('/')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Dashboard/CostCenter')
+                ->has('pendingPatients', 0)
+                ->has('historyPatients', 1)
+                ->where('historyPatients.0.enccode', 'ENC-MED-HDU-01')
+            );
     }
 
     public function test_admin_can_auto_clear_all_required_cost_centers_for_a_routed_patient(): void
@@ -280,6 +359,7 @@ class AdditionalClearanceRoutingTest extends TestCase
             'overall_status' => 'Routing in Progress',
             'requires_or' => true,
             'requires_nicu' => true,
+            'requires_hdu' => true,
         ]);
 
         // Pharmacy already cleared beforehand
@@ -302,7 +382,7 @@ class AdditionalClearanceRoutingTest extends TestCase
         $this->assertSame('Cleared', $tx->fresh()->overall_status);
 
         $logs = ClearanceLog::where('enccode', 'ENC-ADMIN-CLEAR-01')->get()->keyBy('department');
-        $expected = ['Pharmacy', 'Laboratory', 'Radiology', 'Cardio Pulmo', 'CSR', 'Credit and Collection', 'LR/DR', 'OR', 'NICU'];
+        $expected = ['Pharmacy', 'Laboratory', 'Radiology', 'Cardio Pulmo', 'CSR', 'Credit and Collection', 'LR/DR', 'OR', 'NICU', 'HDU'];
         foreach ($expected as $dept) {
             $this->assertTrue($logs->has($dept), "Missing clearance log for {$dept}");
         }

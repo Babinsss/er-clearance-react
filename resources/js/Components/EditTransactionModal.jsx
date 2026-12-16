@@ -250,7 +250,7 @@ export default function EditTransactionModal({
                                     <label className="block text-xs font-bold text-slate-600 uppercase mb-2">
                                         Additional Clearance Stations
                                     </label>
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                                         <button
                                             type="button"
                                             aria-pressed={Boolean(form.requires_or)}
@@ -286,6 +286,25 @@ export default function EditTransactionModal({
                                             </div>
                                             <span className={`text-[11px] font-black px-2 py-0.5 rounded ${form.requires_nicu ? 'bg-sky-600 text-white' : 'bg-slate-200 text-slate-600'}`}>
                                                 {form.requires_nicu ? 'ON' : 'OFF'}
+                                            </span>
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            aria-pressed={Boolean(form.requires_hdu)}
+                                            onClick={() => setForm({ ...form, requires_hdu: !form.requires_hdu })}
+                                            className={`flex items-center justify-between px-3 py-2.5 rounded-lg border text-left transition-colors ${
+                                                form.requires_hdu
+                                                    ? 'bg-indigo-50 border-indigo-500 text-indigo-900 ring-1 ring-indigo-500'
+                                                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                                            }`}
+                                        >
+                                            <div>
+                                                <div className="text-xs font-extrabold uppercase">Clear in HDU</div>
+                                                <div className="text-[11px] text-slate-500">Hemodialysis Unit clearance</div>
+                                            </div>
+                                            <span className={`text-[11px] font-black px-2 py-0.5 rounded ${form.requires_hdu ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-600'}`}>
+                                                {form.requires_hdu ? 'ON' : 'OFF'}
                                             </span>
                                         </button>
                                     </div>
