@@ -17,31 +17,52 @@ Route::get('/tv-queue', [ClearanceController::class, 'tvQueue'])->name('tv.queue
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/', [DashboardPortalController::class, 'index'])->name('dashboard');
 
-    // --- ADMIN ROUTES ---
-    Route::get('/admin', [AdminController::class, 'index'])->name('admin.index');
-    Route::get('/admin/analytics', [AdminController::class, 'getAnalytics'])->name('admin.analytics');
-    Route::post('/admin/users', [AdminController::class, 'storeUser'])->name('admin.users.store');
-    Route::put('/admin/users/{id}', [AdminController::class, 'updateUser'])->name('admin.users.update');
-    Route::delete('/admin/users/{id}', [AdminController::class, 'deleteUser'])->name('admin.users.destroy');
-    
-    Route::post('/admin/departments', [AdminController::class, 'storeDepartment'])->name('admin.departments.store');
-    Route::put('/admin/departments/{id}', [AdminController::class, 'updateDepartment'])->name('admin.departments.update');
-    Route::delete('/admin/departments/{id}', [AdminController::class, 'deleteDepartment'])->name('admin.departments.destroy');
+    // --- ICT DEMO MODE CONTROLS ---
+    Route::post('/admin/demo/enable', [AdminController::class, 'enableDemo'])->name('admin.demo.enable');
+    Route::post('/admin/demo/disable', [AdminController::class, 'disableDemo'])->name('admin.demo.disable');
+    Route::post('/admin/demo/reset', [AdminController::class, 'resetDemo'])->name('admin.demo.reset');
 
-    Route::post('/admin/holidays', [AdminController::class, 'storeHoliday'])->name('admin.holidays.store');
-    Route::delete('/admin/holidays/{id}', [AdminController::class, 'deleteHoliday'])->name('admin.holidays.destroy');
+    Route::middleware('ict.demo')->group(function () {
+        // --- ADMIN ROUTES ---
+        Route::get('/admin', [AdminController::class, 'index'])->name('admin.index');
+        Route::get('/admin/demo/route-patient', [AdminController::class, 'demoWardRouting'])->name('admin.demo.ward');
+        Route::post('/admin/demo/ward', [AdminController::class, 'setDemoWard'])->name('admin.demo.ward.select');
+        Route::get('/admin/analytics', [AdminController::class, 'getAnalytics'])->name('admin.analytics');
+        Route::post('/admin/users', [AdminController::class, 'storeUser'])->name('admin.users.store');
+        Route::put('/admin/users/{id}', [AdminController::class, 'updateUser'])->name('admin.users.update');
+        Route::delete('/admin/users/{id}', [AdminController::class, 'deleteUser'])->name('admin.users.destroy');
+        
+        Route::post('/admin/departments', [AdminController::class, 'storeDepartment'])->name('admin.departments.store');
+        Route::put('/admin/departments/{id}', [AdminController::class, 'updateDepartment'])->name('admin.departments.update');
+        Route::delete('/admin/departments/{id}', [AdminController::class, 'deleteDepartment'])->name('admin.departments.destroy');
 
-    Route::put('/admin/transactions/{id}', [AdminController::class, 'updateTransaction'])->name('admin.transactions.update');
-    Route::post('/admin/transactions/{id}/clear-all', [AdminController::class, 'clearAllCostCenters'])->name('admin.transactions.clear-all');
-    Route::post('/admin/transactions/{id}/cancel', [AdminController::class, 'cancelTransaction'])->name('admin.transactions.cancel');
-    Route::post('/admin/transactions/{id}/reactivate', [AdminController::class, 'reactivateTransaction'])->name('admin.transactions.reactivate');
-    Route::delete('/admin/transactions/{id}', [AdminController::class, 'deleteTransaction'])->name('admin.transactions.destroy');
+        Route::post('/admin/holidays', [AdminController::class, 'storeHoliday'])->name('admin.holidays.store');
+        Route::delete('/admin/holidays/{id}', [AdminController::class, 'deleteHoliday'])->name('admin.holidays.destroy');
 
-    // --- SUPERVISOR ROUTES ---
-    Route::get('/supervisor', [SupervisorController::class, 'index'])->name('supervisor.index');
-    Route::put('/supervisor/transactions/{id}', [SupervisorController::class, 'updateTransaction'])->name('supervisor.transactions.update');
-    Route::post('/supervisor/transactions/{id}/cancel', [SupervisorController::class, 'cancelTransaction'])->name('supervisor.transactions.cancel');
-    Route::post('/supervisor/transactions/{id}/reactivate', [SupervisorController::class, 'reactivateTransaction'])->name('supervisor.transactions.reactivate');
+        Route::put('/admin/transactions/{id}', [AdminController::class, 'updateTransaction'])->name('admin.transactions.update');
+        Route::post('/admin/transactions/{id}/clear-all', [AdminController::class, 'clearAllCostCenters'])->name('admin.transactions.clear-all');
+        Route::post('/admin/transactions/{id}/cancel', [AdminController::class, 'cancelTransaction'])->name('admin.transactions.cancel');
+        Route::post('/admin/transactions/{id}/reactivate', [AdminController::class, 'reactivateTransaction'])->name('admin.transactions.reactivate');
+        Route::delete('/admin/transactions/{id}', [AdminController::class, 'deleteTransaction'])->name('admin.transactions.destroy');
+
+        // --- SUPERVISOR ROUTES ---
+        Route::get('/supervisor', [SupervisorController::class, 'index'])->name('supervisor.index');
+        Route::put('/supervisor/transactions/{id}', [SupervisorController::class, 'updateTransaction'])->name('supervisor.transactions.update');
+        Route::post('/supervisor/transactions/{id}/cancel', [SupervisorController::class, 'cancelTransaction'])->name('supervisor.transactions.cancel');
+        Route::post('/supervisor/transactions/{id}/reactivate', [SupervisorController::class, 'reactivateTransaction'])->name('supervisor.transactions.reactivate');
+
+        // --- DISCHARGE SLIPS (RMH-BCS-F01) ---
+        Route::get('/discharge-slips', [DischargeSlipController::class, 'index'])->name('discharge-slips.index');
+        Route::get('/discharge-slips/quick-picks', [DischargeSlipController::class, 'quickPicks'])->name('discharge-slips.quick-picks');
+        Route::get('/discharge-slips/lookup', [DischargeSlipController::class, 'lookup'])->name('discharge-slips.lookup');
+        Route::get('/discharge-slips/quick-print', [DischargeSlipController::class, 'quickPrint'])->name('discharge-slips.quick-print');
+        Route::get('/discharge-slips/report', [DischargeSlipController::class, 'report'])->name('discharge-slips.report');
+        Route::post('/discharge-slips', [DischargeSlipController::class, 'store'])->name('discharge-slips.store');
+        Route::patch('/discharge-slips/{dischargeSlip}/billing', [DischargeSlipController::class, 'updateBilling'])->name('discharge-slips.billing.update');
+        Route::patch('/discharge-slips/{dischargeSlip}/cancel', [DischargeSlipController::class, 'cancel'])->name('discharge-slips.cancel');
+        Route::delete('/discharge-slips/{dischargeSlip}', [DischargeSlipController::class, 'destroy'])->name('discharge-slips.destroy');
+        Route::get('/discharge-slips/{dischargeSlip}/print', [DischargeSlipController::class, 'print'])->name('discharge-slips.print');
+    });
 
     // --- BILLING ROUTES ---
     Route::get('/billing', [BillingController::class, 'index'])->name('billing.index');
@@ -52,31 +73,31 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/billing/may-go-home', [BillingController::class, 'mayGoHomePatients'])->name('billing.may-go-home');
     Route::post('/billing/clear-credit', [BillingController::class, 'clearCreditOffHours'])->name('billing.clear-credit');
 
-    // --- DISCHARGE SLIPS (RMH-BCS-F01) ---
-    Route::get('/discharge-slips', [DischargeSlipController::class, 'index'])->name('discharge-slips.index');
-    Route::get('/discharge-slips/quick-picks', [DischargeSlipController::class, 'quickPicks'])->name('discharge-slips.quick-picks');
-    Route::get('/discharge-slips/lookup', [DischargeSlipController::class, 'lookup'])->name('discharge-slips.lookup');
-    Route::get('/discharge-slips/quick-print', [DischargeSlipController::class, 'quickPrint'])->name('discharge-slips.quick-print');
-    Route::get('/discharge-slips/report', [DischargeSlipController::class, 'report'])->name('discharge-slips.report');
-    Route::post('/discharge-slips', [DischargeSlipController::class, 'store'])->name('discharge-slips.store');
-    Route::patch('/discharge-slips/{dischargeSlip}/billing', [DischargeSlipController::class, 'updateBilling'])->name('discharge-slips.billing.update');
-    Route::patch('/discharge-slips/{dischargeSlip}/cancel', [DischargeSlipController::class, 'cancel'])->name('discharge-slips.cancel');
-    Route::delete('/discharge-slips/{dischargeSlip}', [DischargeSlipController::class, 'destroy'])->name('discharge-slips.destroy');
-    Route::get('/discharge-slips/{dischargeSlip}/print', [DischargeSlipController::class, 'print'])->name('discharge-slips.print');
-
     // --- CLEARANCE ROUTES ---
-    Route::post('/transactions', [ClearanceController::class, 'storeTransaction'])->name('transactions.store');
-    Route::post('/clearance', [ClearanceController::class, 'store'])->name('clearance.store');
-    Route::post('/clearance/pending-remarks', [ClearanceController::class, 'storePendingRemark'])->name('clearance.pending-remarks.store');
-    Route::post('/clearance/reroute', [ClearanceController::class, 'rerouteTransaction'])->name('clearance.reroute');
+    Route::post('/transactions', [ClearanceController::class, 'storeTransaction'])
+        ->middleware('ict.demo')
+        ->name('transactions.store');
+    Route::post('/clearance', [ClearanceController::class, 'store'])
+        ->middleware('ict.demo')
+        ->name('clearance.store');
+    Route::post('/clearance/pending-remarks', [ClearanceController::class, 'storePendingRemark'])
+        ->middleware('ict.demo')
+        ->name('clearance.pending-remarks.store');
+    Route::post('/clearance/reroute', [ClearanceController::class, 'rerouteTransaction'])
+        ->middleware('ict.demo')
+        ->name('clearance.reroute');
     Route::get('/cost-center/reports/print', [ClearanceController::class, 'printCostCenterDailyReport'])->name('cost-center.reports.print');
     Route::post('/clearance/archive', [ClearanceController::class, 'archiveTransaction'])->name('clearance.archive');
 
     // SAFE FETCH ROUTE (Bypasses Apache Slash Blocking)
-    Route::get('/clearance-data/fetch', [ClearanceController::class, 'fetchSafe'])->name('clearance.show.safe');
+    Route::get('/clearance-data/fetch', [ClearanceController::class, 'fetchSafe'])
+        ->middleware('ict.demo')
+        ->name('clearance.show.safe');
 
     // --- SAFE PRINT ROUTE ---
-    Route::get('/print-clearance/document', [ClearanceController::class, 'printDocument'])->name('clearance.print');
+    Route::get('/print-clearance/document', [ClearanceController::class, 'printDocument'])
+        ->middleware('ict.demo')
+        ->name('clearance.print');
 
     // --- CREDIT & COLLECTION PROMISSORY NOTES & REPORTS API ROUTES ---
     Route::get('/credit-promissory/notes', [CreditPromissoryController::class, 'index'])->name('credit.notes.index');

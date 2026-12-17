@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { Head, router, usePage } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import PortalLayout from '@/Layouts/PortalLayout';
 import Modal from '@/Components/Modal';
 import ConfirmDialog from '@/Components/ConfirmDialog';
@@ -7,25 +7,107 @@ import OxygenRemarksModal from '@/Components/OxygenRemarksModal';
 import WardErFlagsSection from '@/Components/WardErFlagsSection';
 import useWardRoutingForm from '@/hooks/useWardRoutingForm';
 import axios from 'axios';
-import { getRequiredDepartments, isDepartmentCleared, findDepartmentRemark, supportsAdditionalClearance, isErWard } from '@/utils/clearanceRouting';
+import { getRequiredDepartments, isDepartmentCleared, findDepartmentRemark, supportsAdditionalClearance, isAdmittedWard, isErWard } from '@/utils/clearanceRouting';
+
+function PhilHealthBadge({ isPhilHealth }) {
+    if (typeof isPhilHealth !== 'boolean') {
+        return null;
+    }
+
+    return (
+        <span
+            className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold border ${
+                isPhilHealth
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-slate-100 text-slate-700 border-slate-300'
+            }`}
+        >
+            {isPhilHealth ? 'PhilHealth' : 'Non-PhilHealth'}
+        </span>
+    );
+}
 
 export default function Ward({
     searchQuery,
+    routingTargetWard = null,
     patient,
     activeQueue = [],
     clearedQueue = [],
+    admittedPatients = [],
+    incomingClearancePending = null,
+    incomingClearanceHistory = null,
     incomingNicuPending = [],
     incomingNicuHistory = [],
+    demoWard = null,
+    demoWardOptions = [],
+    demoQuickPatients = [],
 }) {
     const { auth } = usePage().props;
-    const wardName = auth.user.department;
+    const isDemoStation = Boolean(demoWard);
+    const wardName = demoWard || auth.user.department;
+    const effectiveRoutingWard = routingTargetWard || wardName;
     const wardLower = (wardName || '').toLowerCase().trim();
     const isSurgOrthoWard = wardLower.includes('ortho') || wardLower.includes('surg');
     const isNicuStation = wardLower === 'nicu' || wardLower.includes('neonatal');
-    const showAdditionalClearance = supportsAdditionalClearance(wardName);
-    const isEr = isErWard(wardName);
+    const isHduStation = wardLower === 'hdu' || wardLower === 'ckd' || wardLower.includes('dialysis');
+    const clearanceStation = isNicuStation
+        ? {
+            dept: 'NICU',
+            tabLabel: 'NICU Clearances',
+            ordersKey: 'nicuOrders',
+            pendingHeading: 'Pending Babies Requiring NICU Clearance',
+            emptyPending: 'No pending NICU clearance requests.',
+            historyHeading: 'Recently Cleared by NICU',
+            clearedBadge: 'NICU Cleared',
+            clearButton: 'Clear NICU',
+            modalTitle: 'NICU Clearance Inspection',
+            emptyOrders: 'No pending NICU-specific charges found in iHOMIS. Ready to clear if baby has no unsettled NICU items.',
+            confirmTitle: 'Confirm NICU Clearance',
+            confirmSubject: 'this baby',
+            remarkTitle: 'NICU Pending Remark',
+            remarkLabel: 'Reason why NICU clearance is pending',
+            toastCleared: 'NICU clearance recorded!',
+            toastRemarkSaved: 'NICU pending remark updated.',
+            inspectError: 'Could not load NICU orders from iHOMIS. Close and try again before clearing.',
+            clearError: 'Failed to clear NICU station. Please try again.',
+            remarkError: 'Failed to save NICU pending remark.',
+        }
+        : isHduStation
+            ? {
+                dept: 'HDU',
+                tabLabel: 'HDU Clearances',
+                ordersKey: 'hduOrders',
+                pendingHeading: 'Pending Patients Requiring HDU Clearance',
+                emptyPending: 'No pending HDU clearance requests.',
+                historyHeading: 'Recently Cleared by HDU',
+                clearedBadge: 'HDU Cleared',
+                clearButton: 'Clear HDU',
+                modalTitle: 'HDU Clearance Inspection',
+                emptyOrders: 'No pending HDU-specific charges found in iHOMIS. Ready to clear if patient has no unsettled HDU items.',
+                confirmTitle: 'Confirm HDU Clearance',
+                confirmSubject: 'this patient',
+                remarkTitle: 'HDU Pending Remark',
+                remarkLabel: 'Reason why HDU clearance is pending',
+                toastCleared: 'HDU clearance recorded!',
+                toastRemarkSaved: 'HDU pending remark updated.',
+                inspectError: 'Could not load HDU orders from iHOMIS. Close and try again before clearing.',
+                clearError: 'Failed to clear HDU station. Please try again.',
+                remarkError: 'Failed to save HDU pending remark.',
+            }
+            : null;
+    const stationPending = incomingClearancePending ?? incomingNicuPending;
+    const stationHistory = incomingClearanceHistory ?? incomingNicuHistory;
+    const showAdditionalClearance = supportsAdditionalClearance(effectiveRoutingWard);
+    const showPhilHealthBadge = isAdmittedWard(effectiveRoutingWard);
+    const showAdmittedTab = showPhilHealthBadge;
+    const isEr = isErWard(effectiveRoutingWard);
 
     const [toast, setToast] = useState(null);
+    const [admittedSearch, setAdmittedSearch] = useState('');
+    const [admittedPhilHealthFilter, setAdmittedPhilHealthFilter] = useState('all');
+    const [admittedMghOnly, setAdmittedMghOnly] = useState(false);
+    const [admittedPage, setAdmittedPage] = useState(1);
+    const ADMITTED_PER_PAGE = 10;
     const [nicuInspectModal, setNicuInspectModal] = useState({ open: false, patient: null, orders: [], loading: false, error: null });
     const [nicuClearTarget, setNicuClearTarget] = useState(null);
     const [isClearingNicu, setIsClearingNicu] = useState(false);
@@ -70,12 +152,13 @@ export default function Ward({
         routedInQueue: routedInWardQueue,
         handleViewInQueue,
     } = useWardRoutingForm({
-        targetWard: wardName,
+        targetWard: effectiveRoutingWard,
+        searchUrl: isDemoStation ? '/admin/demo/route-patient' : '/',
         searchQuery,
         patient,
         activeQueue,
         clearedQueue,
-        includeRoomWardInPayload: true,
+        includeRoomWardInPayload: !isHduStation,
         includeAdditionalClearance: showAdditionalClearance,
         includeDiagnosisInSearch: true,
         includeErFlagsInPayload: true,
@@ -104,9 +187,14 @@ export default function Ward({
     }, [showOxygenModal, nicuInspectModal.open, nicuClearTarget, nicuRemarkTarget, rerouteTarget]);
 
     useEffect(() => {
-        const reloadKeys = isNicuStation
-            ? ['activeQueue', 'clearedQueue', 'patient', 'clearances', 'incomingNicuPending', 'incomingNicuHistory']
-            : ['activeQueue', 'clearedQueue', 'patient', 'clearances'];
+        const reloadKeys = [
+            'activeQueue',
+            'clearedQueue',
+            'patient',
+            'clearances',
+            ...(showAdmittedTab ? ['admittedPatients'] : []),
+            ...(clearanceStation ? ['incomingClearancePending', 'incomingClearanceHistory', 'incomingNicuPending', 'incomingNicuHistory'] : []),
+        ];
 
         if (window.Echo) {
             window.Echo.channel('clearance-updates')
@@ -131,7 +219,17 @@ export default function Ward({
             clearInterval(pollInterval);
             if (window.Echo) window.Echo.leaveChannel('clearance-updates');
         };
-    }, [isNicuStation]);
+    }, [Boolean(clearanceStation), showAdmittedTab]);
+
+    useEffect(() => {
+        if (!showAdmittedTab && activeTab === 'admitted') {
+            setActiveTab('active');
+        }
+    }, [showAdmittedTab, activeTab, setActiveTab]);
+
+    useEffect(() => {
+        setAdmittedPage(1);
+    }, [admittedSearch, admittedPhilHealthFilter, admittedMghOnly, wardName]);
 
     useEffect(() => {
         if (clearedQueue.length > previousClearedCount.current) {
@@ -141,51 +239,121 @@ export default function Ward({
     }, [clearedQueue.length]);
 
     const openNicuInspect = async (item) => {
+        if (!clearanceStation) return;
         setNicuInspectModal({ open: true, patient: item, orders: [], loading: true, error: null });
         try {
             const res = await axios.get(`/clearance-data/fetch?enccode=${encodeURIComponent(item.enccode)}`, {
                 headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
             });
             const payload = res.data?.props || res.data?.data || res.data || {};
-            setNicuInspectModal({ open: true, patient: item, orders: payload.nicuOrders || [], loading: false, error: null });
+            setNicuInspectModal({ open: true, patient: item, orders: payload[clearanceStation.ordersKey] || [], loading: false, error: null });
         } catch {
             setNicuInspectModal({
                 open: true,
                 patient: item,
                 orders: [],
                 loading: false,
-                error: 'Could not load NICU orders from iHOMIS. Close and try again before clearing.',
+                error: clearanceStation.inspectError,
             });
         }
     };
 
     const executeClearNicu = () => {
-        if (!nicuClearTarget) return;
+        if (!nicuClearTarget || !clearanceStation) return;
         setIsClearingNicu(true);
         router.post('/clearance', {
             enccode: nicuClearTarget.enccode,
-            department: 'NICU',
+            department: clearanceStation.dept,
         }, {
             preserveScroll: true,
             onSuccess: () => {
                 setNicuClearTarget(null);
                 setNicuInspectModal({ open: false, patient: null, orders: [], loading: false, error: null });
-                showToast('NICU clearance recorded!');
+                showToast(clearanceStation.toastCleared);
             },
             onError: (errors) => {
                 const msg = Object.values(errors || {}).flat().find(Boolean);
                 setNicuClearTarget(null);
-                showToast(msg || 'Failed to clear NICU station. Please try again.', true);
+                showToast(msg || clearanceStation.clearError, true);
             },
             onFinish: () => setIsClearingNicu(false),
         });
     };
 
+    const handleDemoWardChange = (nextWard) => {
+        router.post('/admin/demo/ward', { ward: nextWard }, {
+            preserveScroll: true,
+        });
+    };
+
+    const loadPatientIntoIntake = (hospitalNumber, dateAdmitted = null) => {
+        setForm((prev) => ({
+            ...prev,
+            hospital_number: hospitalNumber,
+            ...(dateAdmitted ? { arrival_datetime: dateAdmitted } : {}),
+        }));
+        router.get(isDemoStation ? '/admin/demo/route-patient' : '/', { search: hospitalNumber }, {
+            preserveState: true,
+            preserveScroll: true,
+        });
+    };
+
+    const handlePickDemoPatient = (sample) => {
+        loadPatientIntoIntake(sample.hpercode);
+    };
+
     return (
         <PortalLayout>
             <Head title={`${wardName} Dashboard`} />
-            
-            <div className="flex flex-col md:flex-row gap-6 w-full p-6 bg-slate-100 min-h-[calc(100vh-64px)] font-sans">
+
+            <div className="flex flex-col w-full bg-slate-100 min-h-[calc(100vh-64px)] font-sans">
+                {isDemoStation && (
+                    <div className="mx-6 mt-6 bg-white rounded-xl shadow-sm border border-amber-300 px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                        <div className="flex flex-wrap items-center gap-3">
+                            <div>
+                                <div className="text-[11px] font-black uppercase tracking-wider text-amber-800">
+                                    Demo Ward Simulator
+                                </div>
+                                <p className="text-xs text-slate-600">
+                                    Pick a sample station and patient below to test routing and F07 printing in your sandbox.
+                                </p>
+                            </div>
+                            <select
+                                aria-label="Select simulated ward station"
+                                value={wardName}
+                                onChange={(e) => handleDemoWardChange(e.target.value)}
+                                className="py-1.5 pl-3 pr-8 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-800 focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
+                            >
+                                {demoWardOptions.map((opt) => (
+                                    <option key={opt} value={opt}>{opt}</option>
+                                ))}
+                            </select>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                            {demoQuickPatients.map((sample) => (
+                                <button
+                                    key={sample.enccode}
+                                    type="button"
+                                    onClick={() => handlePickDemoPatient(sample)}
+                                    title={sample.note}
+                                    className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-200 transition-colors text-left"
+                                >
+                                    <span className="font-mono text-[11px] text-teal-700 mr-1.5">{sample.hpercode}</span>
+                                    <span>{sample.name.replace(' [DEMO]', '')}</span>
+                                </button>
+                            ))}
+                            <Link
+                                href="/admin"
+                                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white transition-colors"
+                            >
+                                Back to ICT Portal
+                            </Link>
+                        </div>
+                    </div>
+                )}
+
+            <div className="flex flex-col md:flex-row gap-6 w-full p-6 flex-1">
                 
                 {/* LEFT SIDEBAR: INTAKE FORM */}
                 <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-5 flex flex-col shrink-0 w-full md:w-80 h-fit">
@@ -193,6 +361,11 @@ export default function Ward({
                         <div>
                             <h2 className="text-[11px] font-black text-teal-600 uppercase tracking-widest mb-1">Clinical Station</h2>
                             <div className="text-xl font-bold text-slate-800">{wardName}</div>
+                            {effectiveRoutingWard !== wardName && (
+                                <p className="text-[11px] font-semibold text-teal-700 mt-1">
+                                    Routing under {effectiveRoutingWard}
+                                </p>
+                            )}
                         </div>
                     </div>
 
@@ -234,6 +407,11 @@ export default function Ward({
                                         <p className="text-[11px] font-semibold text-slate-600 mt-1">
                                             iHOMIS Ward: {patient.ihomis_ward_name} ({patient.ihomis_ward_code})
                                         </p>
+                                    )}
+                                    {showPhilHealthBadge && typeof patient?.is_philhealth === 'boolean' && (
+                                        <div className="mt-2">
+                                            <PhilHealthBadge isPhilHealth={patient.is_philhealth} />
+                                        </div>
                                     )}
                                     {!patient?.is_routed && patient?.ward_access_error && (
                                         <div role="alert" className="mt-2 rounded-md border border-rose-300 bg-rose-50 px-2.5 py-2 text-xs text-rose-900">
@@ -529,15 +707,27 @@ export default function Ward({
                                 >
                                     Completed History
                                 </button>
-                                {isNicuStation && (
+                                {showAdmittedTab && (
                                     <button
                                         type="button"
-                                        onClick={() => setActiveTab('nicu')}
-                                        className={`px-4 py-1.5 text-sm font-bold rounded-md transition-all ${activeTab === 'nicu' ? 'bg-white text-sky-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                                        onClick={() => setActiveTab('admitted')}
+                                        className={`px-4 py-1.5 text-sm font-bold rounded-md transition-all ${activeTab === 'admitted' ? 'bg-white text-teal-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
                                     >
-                                        NICU Clearances
-                                        {incomingNicuPending.length > 0 && (
-                                            <span className="ml-1.5 bg-sky-600 text-white text-[11px] px-1.5 py-0.5 rounded-full">{incomingNicuPending.length}</span>
+                                        Admitted Patients
+                                        {admittedPatients.length > 0 && (
+                                            <span className="ml-1.5 bg-teal-600 text-white text-[11px] px-1.5 py-0.5 rounded-full">{admittedPatients.length}</span>
+                                        )}
+                                    </button>
+                                )}
+                                {clearanceStation && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setActiveTab('station_clearances')}
+                                        className={`px-4 py-1.5 text-sm font-bold rounded-md transition-all ${activeTab === 'station_clearances' ? 'bg-white text-sky-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                                    >
+                                        {clearanceStation.tabLabel}
+                                        {stationPending.length > 0 && (
+                                            <span className="ml-1.5 bg-sky-600 text-white text-[11px] px-1.5 py-0.5 rounded-full">{stationPending.length}</span>
                                         )}
                                     </button>
                                 )}
@@ -546,19 +736,243 @@ export default function Ward({
                     </div>
 
                     <div className="overflow-y-auto flex-1 p-6 space-y-4 bg-slate-50/50">
-                        {activeTab === 'nicu' && isNicuStation ? (
+                        {activeTab === 'admitted' && showAdmittedTab ? (() => {
+                            const normalizedAdmittedSearch = admittedSearch.trim().toLowerCase();
+                            const effectiveSearch = normalizedAdmittedSearch || trimmedQueueSearch;
+                            const searchMatched = admittedPatients.filter((item) => !effectiveSearch ||
+                                (item.name || '').toLowerCase().includes(effectiveSearch) ||
+                                (item.hpercode || '').toLowerCase().includes(effectiveSearch) ||
+                                (item.enccode || '').toLowerCase().includes(effectiveSearch) ||
+                                (item.ihomis_ward_name || '').toLowerCase().includes(effectiveSearch) ||
+                                (item.ihomis_ward_code || '').toLowerCase().includes(effectiveSearch)
+                            );
+                            const philHealthCount = searchMatched.filter((item) => item.is_philhealth === true).length;
+                            const nonPhilHealthCount = searchMatched.filter((item) => item.is_philhealth === false).length;
+                            const mghCount = searchMatched.filter((item) => item.has_mgh === true).length;
+                            const filteredAdmitted = searchMatched.filter((item) => {
+                                if (admittedMghOnly && !item.has_mgh) return false;
+                                if (admittedPhilHealthFilter === 'philhealth') return item.is_philhealth === true;
+                                if (admittedPhilHealthFilter === 'non_philhealth') return item.is_philhealth === false;
+                                return true;
+                            });
+                            const totalPages = Math.max(1, Math.ceil(filteredAdmitted.length / ADMITTED_PER_PAGE));
+                            const currentPage = Math.min(admittedPage, totalPages);
+                            const startIndex = (currentPage - 1) * ADMITTED_PER_PAGE;
+                            const paginatedAdmitted = filteredAdmitted.slice(startIndex, startIndex + ADMITTED_PER_PAGE);
+
+                            return (
+                                <div className="space-y-4">
+                                    <div className="flex flex-col gap-3">
+                                        <div className="flex flex-wrap items-center justify-between gap-3">
+                                            <div>
+                                                <h4 className="text-xs font-black text-slate-500 uppercase tracking-wider">
+                                                    Currently Admitted in {wardName} ({filteredAdmitted.length})
+                                                </h4>
+                                                <p className="text-xs text-slate-500 mt-0.5">
+                                                    All active ward admissions with PhilHealth and May Go Home status. Select a patient to load into routing intake.
+                                                </p>
+                                            </div>
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setAdmittedMghOnly((prev) => !prev)}
+                                                    aria-pressed={admittedMghOnly}
+                                                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                                                        admittedMghOnly
+                                                            ? 'bg-amber-100 text-amber-900 border-amber-400 shadow-sm'
+                                                            : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                                                    }`}
+                                                >
+                                                    May Go Home ({mghCount})
+                                                </button>
+                                                <div className="inline-flex p-1 bg-slate-200/70 rounded-lg border border-slate-200 gap-1">
+                                                    {[
+                                                        { key: 'all', label: `All (${searchMatched.length})` },
+                                                        { key: 'philhealth', label: `PhilHealth (${philHealthCount})` },
+                                                        { key: 'non_philhealth', label: `Non-PhilHealth (${nonPhilHealthCount})` },
+                                                    ].map((opt) => (
+                                                        <button
+                                                            key={opt.key}
+                                                            type="button"
+                                                            onClick={() => setAdmittedPhilHealthFilter(opt.key)}
+                                                            className={`px-3 py-1 rounded-md text-xs font-bold transition-colors ${
+                                                                admittedPhilHealthFilter === opt.key
+                                                                    ? 'bg-white text-teal-700 shadow-sm'
+                                                                    : 'text-slate-600 hover:text-slate-900'
+                                                            }`}
+                                                        >
+                                                            {opt.label}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div className="relative">
+                                            <svg className="w-4 h-4 absolute left-3 top-2.5 text-slate-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+                                            <input
+                                                type="text"
+                                                value={admittedSearch}
+                                                onChange={(e) => setAdmittedSearch(e.target.value)}
+                                                aria-label="Search currently admitted patients"
+                                                placeholder="Search admitted patients (name, hospital #, encounter, or ward)..."
+                                                className="w-full pl-9 pr-8 py-2 bg-white rounded-lg border border-slate-300 shadow-sm focus:ring-2 focus:ring-teal-500 focus:border-teal-500 text-sm transition-all"
+                                            />
+                                            {admittedSearch && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setAdmittedSearch('')}
+                                                    aria-label="Clear admitted patient search"
+                                                    className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 p-0.5 rounded-full"
+                                                >
+                                                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M6 18L18 6M6 6l12 12"></path></svg>
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {filteredAdmitted.length === 0 ? (
+                                        <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-500">
+                                            No admitted patients found for {wardName} matching the current filter.
+                                        </div>
+                                    ) : (
+                                        <>
+                                            <div className="space-y-3">
+                                                {paginatedAdmitted.map((item) => (
+                                                    <div key={item.enccode} className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:shadow-md transition-shadow">
+                                                        <div>
+                                                            <div className="flex flex-wrap items-center gap-2">
+                                                                <span className="font-bold text-slate-800 text-base">{item.name}</span>
+                                                                <PhilHealthBadge isPhilHealth={item.is_philhealth} />
+                                                                {item.has_mgh && (
+                                                                    <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                                                                        May Go Home
+                                                                    </span>
+                                                                )}
+                                                                <span className="text-xs font-mono text-slate-500 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded tabular-nums">
+                                                                    {item.hpercode}
+                                                                </span>
+                                                            </div>
+                                                            <p className="text-xs text-slate-500 mt-1">
+                                                                <span className="font-semibold text-slate-700">{item.ihomis_ward_name} ({item.ihomis_ward_code})</span>
+                                                                {' · '}ENC: <span className="font-mono">{item.enccode}</span>
+                                                                {item.date_admitted ? ` · Admitted ${item.date_admitted}` : ''}
+                                                            </p>
+                                                        </div>
+                                                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                                            {item.is_routed ? (
+                                                                <>
+                                                                    <span className={`inline-flex items-center px-2.5 py-1 rounded-md text-xs font-bold border ${
+                                                                        item.overall_status === 'Cleared' || item.overall_status === 'Archived'
+                                                                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                                                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                                                                    }`}>
+                                                                        {item.overall_status}
+                                                                    </span>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => loadPatientIntoIntake(item.hpercode, item.date_admitted)}
+                                                                        className="px-3 py-1.5 text-xs font-bold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-lg transition-colors"
+                                                                    >
+                                                                        View Details
+                                                                    </button>
+                                                                </>
+                                                            ) : (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => loadPatientIntoIntake(item.hpercode, item.date_admitted)}
+                                                                    className="px-3.5 py-2 text-xs font-bold bg-teal-600 hover:bg-teal-700 text-white rounded-lg shadow-sm transition-colors"
+                                                                >
+                                                                    Select to Route
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+
+                                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-200 text-xs text-slate-600">
+                                                <span className="tabular-nums">
+                                                    Showing {startIndex + 1}–{Math.min(startIndex + ADMITTED_PER_PAGE, filteredAdmitted.length)} of {filteredAdmitted.length}
+                                                </span>
+                                                {totalPages > 1 && (
+                                                    <div className="flex items-center gap-1 flex-wrap">
+                                                        <button
+                                                            type="button"
+                                                            disabled={currentPage <= 1}
+                                                            onClick={() => setAdmittedPage((p) => Math.max(1, p - 1))}
+                                                            className="px-2.5 py-1 rounded-md border border-slate-300 bg-white font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                                                        >
+                                                            Prev
+                                                        </button>
+                                                        {Array.from({ length: totalPages }, (_, i) => i + 1)
+                                                            .filter((pageNum) => pageNum === 1 || pageNum === totalPages || Math.abs(pageNum - currentPage) <= 1)
+                                                            .reduce((acc, pageNum, idx, arr) => {
+                                                                if (idx > 0 && pageNum - arr[idx - 1] > 1) {
+                                                                    acc.push(`ellipsis-${pageNum}`);
+                                                                }
+                                                                acc.push(pageNum);
+                                                                return acc;
+                                                            }, [])
+                                                            .map((entry) =>
+                                                                typeof entry === 'string' ? (
+                                                                    <span key={entry} className="px-1.5 text-slate-400">...</span>
+                                                                ) : (
+                                                                    <button
+                                                                        key={entry}
+                                                                        type="button"
+                                                                        onClick={() => setAdmittedPage(entry)}
+                                                                        className={`px-2.5 py-1 rounded-md border font-bold tabular-nums transition-colors ${
+                                                                            entry === currentPage
+                                                                                ? 'bg-teal-600 text-white border-teal-600'
+                                                                                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                                                                        }`}
+                                                                    >
+                                                                        {entry}
+                                                                    </button>
+                                                                )
+                                                            )}
+                                                        <button
+                                                            type="button"
+                                                            disabled={currentPage >= totalPages}
+                                                            onClick={() => setAdmittedPage((p) => Math.min(totalPages, p + 1))}
+                                                            className="px-2.5 py-1 rounded-md border border-slate-300 bg-white font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                                                        >
+                                                            Next
+                                                        </button>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </>
+                                    )}
+                                </div>
+                            );
+                        })() : activeTab === 'station_clearances' && clearanceStation ? (
                             <div className="space-y-6">
                                 <div>
-                                    <h4 className="text-xs font-black text-slate-500 uppercase tracking-wider mb-3">
-                                        Pending Babies Requiring NICU Clearance ({incomingNicuPending.length})
-                                    </h4>
-                                    {incomingNicuPending.length === 0 ? (
+                                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                                        <h4 className="text-xs font-black text-slate-500 uppercase tracking-wider">
+                                            {clearanceStation.pendingHeading} ({stationPending.length})
+                                        </h4>
+                                        {!isDemoStation && (
+                                            <a
+                                                href="/reports/cost-center/daily"
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-lg transition-colors"
+                                            >
+                                                <svg className="w-3.5 h-3.5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"></path></svg>
+                                                <span>Daily History Report</span>
+                                            </a>
+                                        )}
+                                    </div>
+                                    {stationPending.length === 0 ? (
                                         <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-500">
-                                            No pending NICU clearance requests from other wards.
+                                            {clearanceStation.emptyPending}
                                         </div>
                                     ) : (
                                         <div className="space-y-3">
-                                            {incomingNicuPending
+                                            {stationPending
                                                 .filter((item) => !trimmedQueueSearch ||
                                                     (item.name || '').toLowerCase().includes(trimmedQueueSearch) ||
                                                     (item.hospital_number || '').toLowerCase().includes(trimmedQueueSearch) ||
@@ -610,7 +1024,7 @@ export default function Ward({
                                                                 onClick={() => setNicuClearTarget(item)}
                                                                 className="px-4 py-2 text-xs font-bold bg-sky-600 hover:bg-sky-700 text-white rounded-lg shadow-sm transition-colors"
                                                             >
-                                                                Clear NICU
+                                                                {clearanceStation.clearButton}
                                                             </button>
                                                         </div>
                                                     </div>
@@ -619,13 +1033,13 @@ export default function Ward({
                                     )}
                                 </div>
 
-                                {incomingNicuHistory.length > 0 && (
+                                {stationHistory.length > 0 && (
                                     <div>
                                         <h4 className="text-xs font-black text-slate-400 uppercase tracking-wider mb-3">
-                                            Recently Cleared by NICU ({incomingNicuHistory.length})
+                                            {clearanceStation.historyHeading} ({stationHistory.length})
                                         </h4>
                                         <div className="space-y-2">
-                                            {incomingNicuHistory.slice(0, 15).map((item) => (
+                                            {stationHistory.slice(0, 15).map((item) => (
                                                 <div key={item.enccode} className="bg-white border border-emerald-200/80 rounded-xl px-4 py-3 flex items-center justify-between gap-3">
                                                     <div>
                                                         <div className="flex items-center gap-2">
@@ -639,7 +1053,7 @@ export default function Ward({
                                                     </div>
                                                     <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-md">
                                                         <svg className="w-3.5 h-3.5 text-emerald-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M5 13l4 4L19 7"></path></svg>
-                                                        <span>NICU Cleared</span>
+                                                        <span>{clearanceStation.clearedBadge}</span>
                                                     </span>
                                                 </div>
                                             ))}
@@ -688,6 +1102,7 @@ export default function Ward({
                                             <div>
                                                 <h4 className="font-bold text-slate-800 text-lg flex flex-wrap items-center gap-2">
                                                     {tx.patient_name}
+                                                    {showPhilHealthBadge && <PhilHealthBadge isPhilHealth={tx.is_philhealth} />}
                                                     {tx.is_oecb && (
                                                         <span className="bg-amber-100 text-amber-800 text-[11px] font-bold px-2 py-0.5 rounded border border-amber-300">OECB</span>
                                                     )}
@@ -769,6 +1184,17 @@ export default function Ward({
                                                                 <svg className="w-3.5 h-3.5 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
                                                                 Re-Route Clearance
                                                             </button>
+                                                        )}
+                                                        {isDemoStation && (
+                                                            <a
+                                                                href={`/print-clearance/document?enccode=${encodeURIComponent(tx.enccode)}`}
+                                                                target="_blank"
+                                                                rel="noreferrer"
+                                                                className="inline-flex items-center px-3 py-1.5 rounded-md text-xs font-bold bg-teal-600 text-white hover:bg-teal-700 transition-colors shadow-sm"
+                                                            >
+                                                                <svg className="w-3.5 h-3.5 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"></path></svg>
+                                                                Print F07
+                                                            </a>
                                                         )}
                                                         <span className="inline-flex items-center px-3 py-1.5 rounded-md text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200">
                                                             <svg className="w-3 h-3 mr-1.5 animate-spin" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
@@ -889,6 +1315,7 @@ export default function Ward({
                     </div>
                 </div>
             </div>
+            </div>
 
             <OxygenRemarksModal
                 show={showOxygenModal}
@@ -914,7 +1341,7 @@ export default function Ward({
                 <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
                     <div>
                         <h3 className="text-base font-bold text-slate-800">
-                            NICU Clearance Inspection: {nicuInspectModal.patient?.name}
+                            {clearanceStation?.modalTitle || 'Clearance Inspection'}: {nicuInspectModal.patient?.name}
                         </h3>
                         <p className="text-xs text-slate-500">
                             From {nicuInspectModal.patient?.ward} | Hosp #: <span className="font-mono tabular-nums">{nicuInspectModal.patient?.hospital_number}</span>
@@ -939,7 +1366,7 @@ export default function Ward({
                         </div>
                     ) : nicuInspectModal.orders.length === 0 ? (
                         <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-4 text-sm text-emerald-800 font-medium">
-                            No pending NICU-specific charges found in iHOMIS. Ready to clear if baby has no unsettled NICU items.
+                            {clearanceStation?.emptyOrders}
                         </div>
                     ) : (
                         <div className="max-h-64 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100">
@@ -967,7 +1394,7 @@ export default function Ward({
                             onClick={() => setNicuClearTarget(nicuInspectModal.patient)}
                             className="px-4 py-2 text-sm font-bold bg-sky-600 hover:bg-sky-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white rounded-lg shadow-sm"
                         >
-                            Clear NICU
+                            {clearanceStation?.clearButton || 'Clear'}
                         </button>
                     </div>
                 </div>
@@ -977,9 +1404,9 @@ export default function Ward({
                 show={Boolean(nicuClearTarget)}
                 onClose={() => { if (!isClearingNicu) setNicuClearTarget(null); }}
                 onConfirm={executeClearNicu}
-                title="Confirm NICU Clearance"
-                message={`Mark NICU clearance as CLEARED for ${nicuClearTarget?.name || 'this baby'} (from ${nicuClearTarget?.ward || 'ward'})?`}
-                confirmLabel="Yes, Clear NICU"
+                title={clearanceStation?.confirmTitle || 'Confirm Clearance'}
+                message={`Mark ${clearanceStation?.dept || ''} clearance as CLEARED for ${nicuClearTarget?.name || clearanceStation?.confirmSubject || 'this patient'} (from ${nicuClearTarget?.ward || 'ward'})?`}
+                confirmLabel={`Yes, ${clearanceStation?.clearButton || 'Clear'}`}
                 tone="teal"
                 loading={isClearingNicu}
             />
@@ -993,7 +1420,7 @@ export default function Ward({
             >
                 <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
                     <div>
-                        <h3 className="text-base font-bold text-slate-800">NICU Pending Remark</h3>
+                        <h3 className="text-base font-bold text-slate-800">{clearanceStation?.remarkTitle || 'Pending Remark'}</h3>
                         <p className="text-xs text-slate-500 mt-0.5">{nicuRemarkTarget?.name}</p>
                     </div>
                     <button
@@ -1009,21 +1436,21 @@ export default function Ward({
                 <form
                     onSubmit={(e) => {
                         e.preventDefault();
-                        if (!nicuRemarkTarget) return;
+                        if (!nicuRemarkTarget || !clearanceStation) return;
                         setIsSavingNicuRemark(true);
                         router.post('/clearance/pending-remarks', {
                             enccode: nicuRemarkTarget.enccode,
-                            department: 'NICU',
+                            department: clearanceStation.dept,
                             remarks: nicuRemarkText,
                         }, {
                             preserveScroll: true,
                             onSuccess: () => {
                                 setNicuRemarkTarget(null);
-                                showToast('NICU pending remark updated.');
+                                showToast(clearanceStation.toastRemarkSaved);
                             },
                             onError: (errors) => {
                                 const msg = Object.values(errors || {}).flat().find(Boolean);
-                                showToast(msg || 'Failed to save NICU pending remark.', true);
+                                showToast(msg || clearanceStation.remarkError, true);
                             },
                             onFinish: () => setIsSavingNicuRemark(false),
                         });
@@ -1032,7 +1459,7 @@ export default function Ward({
                 >
                     <div>
                         <label htmlFor="nicu-pending-remark" className="block text-xs font-bold text-slate-600 uppercase tracking-wide mb-1.5">
-                            Reason why NICU clearance is pending
+                            {clearanceStation?.remarkLabel || 'Reason why clearance is pending'}
                         </label>
                         <textarea
                             id="nicu-pending-remark"

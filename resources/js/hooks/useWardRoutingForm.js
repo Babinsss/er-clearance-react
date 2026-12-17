@@ -19,6 +19,7 @@ function createEmptyForm(searchQuery = '', patient = null, targetWard = '', incl
 
 export default function useWardRoutingForm({
     targetWard,
+    searchUrl = '/',
     searchQuery = '',
     patient = null,
     activeQueue = [],
@@ -48,7 +49,7 @@ export default function useWardRoutingForm({
         if (form.hospital_number.length > 5 && form.hospital_number !== searchQuery) {
             setIsSearching(true);
             const timer = setTimeout(() => {
-                router.get('/', { search: form.hospital_number }, {
+                router.get(searchUrl, { search: form.hospital_number }, {
                     preserveState: true,
                     preserveScroll: true,
                     onFinish: () => setIsSearching(false),
@@ -61,7 +62,7 @@ export default function useWardRoutingForm({
         if (form.hospital_number.length <= 5) {
             setIsSearching(false);
         }
-    }, [form.hospital_number, searchQuery]);
+    }, [form.hospital_number, searchQuery, searchUrl]);
 
     useEffect(() => {
         if (patient) {

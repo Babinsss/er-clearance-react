@@ -8,7 +8,7 @@ import {
     parseArrivalDate,
 } from '@/utils/clearanceRouting';
 
-export default function PrintF07({ transaction = {}, logs = [] }) {
+export default function PrintF07({ transaction = {}, logs = [], isPhilHealth = null }) {
     const { auth } = usePage().props;
     
     useEffect(() => {
@@ -47,6 +47,7 @@ export default function PrintF07({ transaction = {}, logs = [] }) {
 
         const isSurgOrOrtho = wardStr.includes('ortho') || wardStr.includes('surg');
         const isOB = wardStr.includes('ob');
+        const isNicuWard = wardStr === 'nicu' || wardStr.includes('neonatal');
 
         if (isSurgOrOrtho || (isAdmitted && Boolean(transaction?.requires_or)) || hasLogFor('OR')) {
             depts.push('OR');
@@ -54,7 +55,7 @@ export default function PrintF07({ transaction = {}, logs = [] }) {
         if (isOB || hasLogFor('LR/DR')) {
             depts.push('LR/DR');
         }
-        if ((isAdmitted && Boolean(transaction?.requires_nicu)) || hasLogFor('NICU')) {
+        if (isNicuWard || (isAdmitted && Boolean(transaction?.requires_nicu)) || hasLogFor('NICU')) {
             depts.push('NICU');
         }
         if (isOutpatient || (isAdmitted && Boolean(transaction?.requires_hdu)) || hasLogFor('HDU')) {
@@ -156,11 +157,39 @@ export default function PrintF07({ transaction = {}, logs = [] }) {
                         </div>
                     </div>
 
-                    <div className="flex justify-end px-3 pt-2 mb-1 shrink-0">
-                        <span className="mr-2">Date:</span>
-                        <span className="border-b border-black w-40 text-center text-sm font-semibold">
-                            {transaction?.updated_at ? new Date(transaction.updated_at).toLocaleDateString('en-US', { timeZone: 'Asia/Manila' }) : ''}
-                        </span>
+                    <div className="flex justify-between items-center px-3 pt-2 mb-1 shrink-0 gap-4">
+                        <div className="flex items-center gap-4 min-h-[20px]">
+                            {!isErTransaction && isAdmittedWard(transaction?.room_ward) && typeof isPhilHealth === 'boolean' && (
+                                <div className="flex items-center gap-3 text-[11px] font-bold tracking-wide uppercase">
+                                    <span className="inline-flex items-center gap-1.5">
+                                        <span className="w-4 h-4 border border-black flex items-center justify-center bg-white relative">
+                                            {isPhilHealth && (
+                                                <svg className="w-5 h-5 absolute text-black" fill="none" stroke="currentColor" viewBox="0 0 24 24" style={{ top: '-2px', left: '-1px' }}>
+                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M5 13l4 4L19 7"></path>
+                                                </svg>
+                                            )}
+                                        </span>
+                                        <span>PhilHealth</span>
+                                    </span>
+                                    <span className="inline-flex items-center gap-1.5">
+                                        <span className="w-4 h-4 border border-black flex items-center justify-center bg-white relative">
+                                            {!isPhilHealth && (
+                                                <svg className="w-5 h-5 absolute text-black" fill="none" stroke="currentColor" viewBox="0 0 24 24" style={{ top: '-2px', left: '-1px' }}>
+                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M5 13l4 4L19 7"></path>
+                                                </svg>
+                                            )}
+                                        </span>
+                                        <span>Non-PhilHealth</span>
+                                    </span>
+                                </div>
+                            )}
+                        </div>
+                        <div className="flex items-center">
+                            <span className="mr-2">Date:</span>
+                            <span className="border-b border-black w-40 text-center text-sm font-semibold">
+                                {transaction?.updated_at ? new Date(transaction.updated_at).toLocaleDateString('en-US', { timeZone: 'Asia/Manila' }) : ''}
+                            </span>
+                        </div>
                     </div>
 
                     <div className="px-3 pb-2 border-b border-black shrink-0 relative">

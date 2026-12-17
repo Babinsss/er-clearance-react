@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\IctDemoService;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -33,6 +34,11 @@ class HandleInertiaRequests extends Middleware
             ...parent::share($request),
             'auth' => [
                 'user' => $request->user(),
+            ],
+            'ictDemo' => fn () => [
+                'eligible' => IctDemoService::isEligible($request->user()),
+                'active' => IctDemoService::isEnabled($request),
+                'version' => (int) $request->session()->get(IctDemoService::SESSION_VERSION_KEY, 0),
             ],
         ];
     }

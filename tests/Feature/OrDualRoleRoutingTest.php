@@ -250,15 +250,14 @@ class OrDualRoleRoutingTest extends TestCase
             ->get('/?search=000000992003')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
-                ->component('Dashboard/CostCenter')
-                ->where('department', 'HDU')
+                ->component('Dashboard/Ward')
                 ->where('routingTargetWard', 'Outpatient')
-                ->has('pendingPatients', 1)
-                ->where('pendingPatients.0.enccode', 'ENC-OPD-ACTIVE-1')
-                ->where('routedPatient.enccode', 'ENC-OPD-LOOKUP-1')
-                ->where('routedPatient.name', 'GOMEZ, ANA')
-                ->has('routedActiveQueue', 1)
-                ->where('routedActiveQueue.0.enccode', 'ENC-OPD-ACTIVE-1')
+                ->has('incomingClearancePending', 1)
+                ->where('incomingClearancePending.0.enccode', 'ENC-OPD-ACTIVE-1')
+                ->where('patient.enccode', 'ENC-OPD-LOOKUP-1')
+                ->where('patient.name', 'GOMEZ, ANA')
+                ->has('activeQueue', 1)
+                ->where('activeQueue.0.enccode', 'ENC-OPD-ACTIVE-1')
             );
 
         // Non-OR/HDU cost centers do not receive ward routing props

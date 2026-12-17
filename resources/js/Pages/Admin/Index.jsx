@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
-import { Head, router } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import PortalLayout from '@/Layouts/PortalLayout';
 import TurnaroundChart from '@/Components/TurnaroundChart'; // <-- IMPORTED CHART
 import Modal from '@/Components/Modal';
@@ -48,6 +48,11 @@ function formatHolidayDisplay(dateStr) {
 }
 
 export default function AdminDashboard({ auth, staff = [], departments = [], ihomisWards = [], holidays = [], transactions = [] }) {
+    const { ictDemo } = usePage().props;
+    const isDemoActive = Boolean(ictDemo?.active);
+    const demoRenderKey = isDemoActive ? `demo-${ictDemo?.version ?? 0}` : 'live';
+    const [isTogglingDemo, setIsTogglingDemo] = useState(false);
+
     // Default to analytics tab so the chart is the first thing the Admin sees
     const [activeTab, setActiveTab] = useState('analytics'); 
     const [searchTerms, setSearchTerms] = useState({
@@ -65,9 +70,67 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
     const [deptCategoryFilter, setDeptCategoryFilter] = useState('all');
     const [confirmState, setConfirmState] = useState(null);
     const [isConfirmRunning, setIsConfirmRunning] = useState(false);
+    const [printingF07, setPrintingF07] = useState(null);
+    const [preparingPrintEnccode, setPreparingPrintEnccode] = useState(null);
+    const printSeqRef = useRef(0);
     const isFirstMount = useRef(true);
     const searchInputRef = useRef(null);
     const toastTimerRef = useRef(null);
+
+    useEffect(() => {
+        setIsAddUserModalOpen(false);
+        setEditingUser(null);
+        setIsDeptModalOpen(false);
+        setIsHolidayModalOpen(false);
+        setEditingPatient(null);
+        setConfirmState(null);
+    }, [isDemoActive, ictDemo?.version]);
+
+    const handleEnterDemoMode = () => {
+        if (isTogglingDemo) return;
+        setIsTogglingDemo(true);
+        router.post('/admin/demo/enable', {}, {
+            preserveScroll: true,
+            onSuccess: () => showToast('Demo mode enabled. Using isolated sample data.'),
+            onError: () => showToast('Failed to enable demo mode.', true),
+            onFinish: () => setIsTogglingDemo(false),
+        });
+    };
+
+    const handleExitDemoMode = () => {
+        if (isTogglingDemo) return;
+        setIsTogglingDemo(true);
+        router.post('/admin/demo/disable', {}, {
+            preserveScroll: true,
+            onSuccess: () => showToast('Exited demo mode. Back to live ICT data.'),
+            onError: () => showToast('Failed to exit demo mode.', true),
+            onFinish: () => setIsTogglingDemo(false),
+        });
+    };
+
+    const handleResetDemoMode = () => {
+        setConfirmState({
+            title: 'Reset Demo Sandbox',
+            message: 'Restore all sample patients, staff, departments, holidays, and discharge slips back to the initial demo dataset? Live hospital data is not affected.',
+            confirmLabel: 'Reset Demo Data',
+            tone: 'warning',
+            onConfirm: () => {
+                setIsConfirmRunning(true);
+                router.post('/admin/demo/reset', {}, {
+                    preserveScroll: true,
+                    onSuccess: () => {
+                        setConfirmState(null);
+                        showToast('Demo sandbox reset to fresh sample data.');
+                    },
+                    onError: () => {
+                        setConfirmState(null);
+                        showToast('Failed to reset demo sandbox.', true);
+                    },
+                    onFinish: () => setIsConfirmRunning(false),
+                });
+            },
+        });
+    };
 
     const activeSearchTerm = searchTerms[activeTab] || '';
     const updateActiveSearchTerm = (value) => {
@@ -337,6 +400,12 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
         }
         setToast({ text: message, isError });
         toastTimerRef.current = setTimeout(() => setToast(null), isError ? 4500 : 3000);
+    };
+
+    const handlePrintF07 = (enccode) => {
+        printSeqRef.current += 1;
+        setPreparingPrintEnccode(enccode);
+        setPrintingF07({ enccode, seq: printSeqRef.current });
     };
 
     // --- PATIENT ROUTING HANDLERS ---
@@ -791,12 +860,63 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                             )}
                         </button>
                     </nav>
+
+                    <div className={`relative z-10 mt-5 rounded-lg p-3.5 border ${isDemoActive ? 'bg-amber-500/15 border-amber-400/40' : 'bg-slate-800/80 border-slate-700/80'}`}>
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                            <span className={`text-[11px] font-black uppercase tracking-wider ${isDemoActive ? 'text-amber-300' : 'text-slate-300'}`}>
+                                {isDemoActive ? 'Demo Sandbox Active' : 'Demo Mode'}
+                            </span>
+                            {isDemoActive && (
+                                <span className="w-2 h-2 rounded-full bg-amber-400" aria-hidden="true"></span>
+                            )}
+                        </div>
+                        <p className="text-[11px] text-slate-300 leading-relaxed mb-3">
+                            {isDemoActive
+                                ? 'All edits stay inside your isolated sample database.'
+                                : 'Switch to isolated sample data for training or testing.'}
+                        </p>
+                        {isDemoActive ? (
+                            <div className="space-y-1.5">
+                                <Link
+                                    href="/admin/demo/route-patient"
+                                    className="block w-full text-center px-3 py-1.5 rounded-md text-xs font-bold bg-teal-500/20 hover:bg-teal-500/30 text-teal-200 border border-teal-400/30 transition-colors"
+                                >
+                                    Route Patient (Demo)
+                                </Link>
+                                <button
+                                    type="button"
+                                    disabled={isTogglingDemo}
+                                    onClick={handleResetDemoMode}
+                                    className="w-full px-3 py-1.5 rounded-md text-xs font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 transition-colors disabled:opacity-50"
+                                >
+                                    Reset Demo Data
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={isTogglingDemo}
+                                    onClick={handleExitDemoMode}
+                                    className="w-full px-3 py-1.5 rounded-md text-xs font-bold bg-slate-800 hover:bg-slate-700 text-white border border-slate-600 transition-colors disabled:opacity-50"
+                                >
+                                    Exit Demo Mode
+                                </button>
+                            </div>
+                        ) : (
+                            <button
+                                type="button"
+                                disabled={isTogglingDemo}
+                                onClick={handleEnterDemoMode}
+                                className="w-full px-3 py-2 rounded-md text-xs font-bold bg-teal-500/20 hover:bg-teal-500/30 text-teal-200 border border-teal-400/30 transition-colors disabled:opacity-50"
+                            >
+                                {isTogglingDemo ? 'Starting Demo...' : 'Enter Demo Mode'}
+                            </button>
+                        )}
+                    </div>
                 </div>
 
                 {/* MAIN CONTENT */}
                 <div className="flex-1 bg-white rounded-xl shadow-sm border border-slate-200 flex flex-col overflow-hidden">
                     {activeTab === 'discharge_slips' ? (
-                        <DischargeSlipPanel initialSubView="masterlist" mode="admin" canDelete={true} />
+                        <DischargeSlipPanel key={demoRenderKey} initialSubView="masterlist" mode="admin" canDelete={true} />
                     ) : (
                     <>
                     <div className="px-6 py-5 border-b border-slate-200 bg-slate-50 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 shrink-0">
@@ -1136,7 +1256,7 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                         {activeTab === 'analytics' ? (
                             <div className="p-6 md:p-8">
                                 <div className="max-w-3xl mx-auto">
-                                    <TurnaroundChart />
+                                    <TurnaroundChart key={demoRenderKey} />
                                 </div>
                             </div>
                         ) : (
@@ -1294,6 +1414,31 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                                                 <svg className="w-3.5 h-3.5 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
                                                                 <span>Edit</span>
                                                             </button>
+                                                            {tx.overall_status !== 'Cancelled' && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handlePrintF07(tx.enccode)}
+                                                                    disabled={preparingPrintEnccode === tx.enccode}
+                                                                    className="bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-300 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all shadow-sm inline-flex items-center space-x-1 disabled:opacity-60"
+                                                                    title="Print F07 clearance slip"
+                                                                    aria-label={`Print F07 for ${tx.patient_name}`}
+                                                                >
+                                                                    {preparingPrintEnccode === tx.enccode ? (
+                                                                        <>
+                                                                            <svg className="w-3.5 h-3.5 text-teal-700 animate-spin" fill="none" viewBox="0 0 24 24" aria-hidden="true">
+                                                                                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                                                                                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                                                                            </svg>
+                                                                            <span>Printing...</span>
+                                                                        </>
+                                                                    ) : (
+                                                                        <>
+                                                                            <svg className="w-3.5 h-3.5 text-teal-700" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"></path></svg>
+                                                                            <span>F07</span>
+                                                                        </>
+                                                                    )}
+                                                                </button>
+                                                            )}
                                                             {tx.overall_status === 'Routing in Progress' && (
                                                                 <>
                                                                     <button
@@ -1864,6 +2009,25 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                 tone={confirmState?.tone || 'danger'}
                 loading={isConfirmRunning}
             />
+
+            {printingF07 && (
+                <iframe
+                    key={`${printingF07.enccode}-${printingF07.seq}`}
+                    src={`/print-clearance/document?enccode=${encodeURIComponent(printingF07.enccode)}`}
+                    onLoad={() => {
+                        setTimeout(() => setPreparingPrintEnccode(null), 900);
+                    }}
+                    style={{
+                        position: 'fixed',
+                        top: '-10000px',
+                        left: '-10000px',
+                        width: '8.5in',
+                        height: '5.5in',
+                        border: 'none',
+                    }}
+                    title="Admin F07 Print Frame"
+                />
+            )}
 
             {/* SLIDING TOAST NOTIFICATION */}
             {toast && (

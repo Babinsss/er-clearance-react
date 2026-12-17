@@ -83,8 +83,8 @@ class WardAlignmentRoutingTest extends TestCase
         Department::create(['name' => 'Pay Ward', 'category' => 'Ward', 'ihomis_ward_codes' => ['PAY', 'WRDEX', 'MISOM', 'MISOF', 'PRIV', 'INF', 'PWRD']]);
         Department::create(['name' => 'Emergency Room', 'category' => 'Ward']);
         Department::create(['name' => 'Outpatient', 'category' => 'Ward']);
-        Department::create(['name' => 'ICU', 'category' => 'Cost Center']);
-        Department::create(['name' => 'NICU', 'category' => 'Cost Center']);
+        Department::create(['name' => 'ICU', 'category' => 'Ward']);
+        Department::create(['name' => 'NICU', 'category' => 'Ward']);
         Department::create(['name' => 'OR', 'category' => 'Cost Center']);
     }
 
@@ -122,6 +122,7 @@ class WardAlignmentRoutingTest extends TestCase
                 ->where('patient.can_route', true)
                 ->where('patient.ward_access_error', null)
                 ->where('patient.ihomis_ward_code', 'FMSUR')
+                ->where('patient.arrival_datetime', '2026-12-10')
             );
 
         $this->actingAs($surgUser)
@@ -454,6 +455,400 @@ class WardAlignmentRoutingTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page
                 ->where('patient.is_routed', true)
                 ->where('patient.can_route', true)
+            );
+    }
+
+    public function test_philhealth_status_shows_on_admitted_ward_lookup_and_tracker_only_excluding_er_and_outpatient(): void
+    {
+        $schema = Schema::connection('ihomis');
+        $schema->table('henctr', function (Blueprint $table) {
+            $table->string('phicclaim')->nullable();
+        });
+        $schema->table('hadmlog', function (Blueprint $table) {
+            $table->string('disnotice')->nullable();
+        });
+        $schema->create('hpatcon', function (Blueprint $table) {
+            $table->string('enccode')->primary();
+            $table->string('nbb')->nullable();
+        });
+
+        $db = DB::connection('ihomis');
+        $db->table('hperson')->insert([
+            ['hpercode' => '000005001', 'patlast' => 'CRUZ', 'patfirst' => 'MARTA'],
+            ['hpercode' => '000005002', 'patlast' => 'REYES', 'patfirst' => 'JOSE'],
+            ['hpercode' => '000005003', 'patlast' => 'LOPEZ', 'patfirst' => 'CARLA'],
+            ['hpercode' => '000005004', 'patlast' => 'RAMOS', 'patfirst' => 'PEDRO'],
+            ['hpercode' => '000005005', 'patlast' => 'CASTRO', 'patfirst' => 'TERESA'],
+        ]);
+        $db->table('henctr')->insert([
+            ['enccode' => 'ENC-PHIC-CLAIM', 'hpercode' => '000005001', 'encdate' => '2026-12-15 08:00:00', 'toecode' => 'ADM', 'phicclaim' => 'Y'],
+            ['enccode' => 'ENC-PHIC-HPATCON', 'hpercode' => '000005002', 'encdate' => '2026-12-15 08:10:00', 'toecode' => 'ADM', 'phicclaim' => 'N'],
+            ['enccode' => 'ENC-NON-PHIC', 'hpercode' => '000005003', 'encdate' => '2026-12-15 08:20:00', 'toecode' => 'ADM', 'phicclaim' => 'N'],
+            ['enccode' => 'ENC-ER-PHIC', 'hpercode' => '000005004', 'encdate' => '2026-12-15 08:30:00', 'toecode' => 'ER', 'phicclaim' => 'Y'],
+            ['enccode' => 'ENC-OPD-PHIC', 'hpercode' => '000005005', 'encdate' => '2026-12-15 08:40:00', 'toecode' => 'OPD', 'phicclaim' => 'Y'],
+        ]);
+        $db->table('hadmlog')->insert([
+            ['enccode' => 'ENC-PHIC-CLAIM', 'hpercode' => '000005001', 'admdate' => '2026-12-15 08:00:00', 'admstat' => 'A'],
+            ['enccode' => 'ENC-PHIC-HPATCON', 'hpercode' => '000005002', 'admdate' => '2026-12-15 08:10:00', 'admstat' => 'A'],
+            ['enccode' => 'ENC-NON-PHIC', 'hpercode' => '000005003', 'admdate' => '2026-12-15 08:20:00', 'admstat' => 'A'],
+        ]);
+        $db->table('hpatroom')->insert([
+            ['enccode' => 'ENC-PHIC-CLAIM', 'wardcode' => 'FMSUR', 'patrmstat' => 'A', 'hprdate' => '2026-12-15'],
+            ['enccode' => 'ENC-PHIC-HPATCON', 'wardcode' => 'MLSUR', 'patrmstat' => 'A', 'hprdate' => '2026-12-15'],
+            ['enccode' => 'ENC-NON-PHIC', 'wardcode' => 'FMSUR', 'patrmstat' => 'A', 'hprdate' => '2026-12-15'],
+        ]);
+        $db->table('hpatcon')->insert([
+            ['enccode' => 'ENC-PHIC-HPATCON', 'nbb' => 'N'],
+        ]);
+
+        ClearanceTransaction::create([
+            'enccode' => 'ENC-PHIC-HPATCON',
+            'hospital_number' => '000005002',
+            'patient_name' => 'REYES, JOSE',
+            'room_ward' => 'Surgical Ward',
+            'disposition' => 'Improved',
+            'overall_status' => 'Routing in Progress',
+        ]);
+        ClearanceTransaction::create([
+            'enccode' => 'ENC-NON-PHIC',
+            'hospital_number' => '000005003',
+            'patient_name' => 'LOPEZ, CARLA',
+            'room_ward' => 'Surgical Ward',
+            'disposition' => 'Improved',
+            'overall_status' => 'Cleared',
+        ]);
+        ClearanceTransaction::create([
+            'enccode' => 'ENC-ER-PHIC',
+            'hospital_number' => '000005004',
+            'patient_name' => 'RAMOS, PEDRO',
+            'room_ward' => 'Emergency Room',
+            'disposition' => 'Improved',
+            'overall_status' => 'Routing in Progress',
+        ]);
+        ClearanceTransaction::create([
+            'enccode' => 'ENC-OPD-PHIC',
+            'hospital_number' => '000005005',
+            'patient_name' => 'CASTRO, TERESA',
+            'room_ward' => 'Outpatient',
+            'disposition' => 'Improved',
+            'overall_status' => 'Routing in Progress',
+        ]);
+
+        $surgUser = User::factory()->create(['department' => 'Surgical Ward']);
+        $erUser = User::factory()->create(['department' => 'Emergency Room']);
+        $opdUser = User::factory()->create(['department' => 'Outpatient']);
+
+        // Admitted ward gets PhilHealth status on both left lookup and right tracker (active & cleared)
+        $this->actingAs($surgUser)
+            ->get('/?search=000005001')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('patient.is_philhealth', true)
+                ->where('activeQueue.0.enccode', 'ENC-PHIC-HPATCON')
+                ->where('activeQueue.0.is_philhealth', true)
+                ->where('clearedQueue.0.enccode', 'ENC-NON-PHIC')
+                ->where('clearedQueue.0.is_philhealth', false)
+            );
+
+        $this->actingAs($surgUser)
+            ->get('/?search=000005003')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('patient.is_philhealth', false)
+            );
+
+        // Emergency Room and Outpatient must NOT receive PhilHealth status on lookup or tracker
+        $this->actingAs($erUser)
+            ->get('/?search=000005004')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('patient.is_philhealth', null)
+                ->where('activeQueue.0.enccode', 'ENC-ER-PHIC')
+                ->where('activeQueue.0.is_philhealth', null)
+            );
+
+        $this->actingAs($opdUser)
+            ->get('/?search=000005005')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('patient.is_philhealth', null)
+                ->where('activeQueue.0.enccode', 'ENC-OPD-PHIC')
+                ->where('activeQueue.0.is_philhealth', null)
+            );
+    }
+
+    public function test_icu_acts_only_as_ward_to_route_while_nicu_can_both_route_and_clear(): void
+    {
+        $db = DB::connection('ihomis');
+        $db->table('hperson')->insert([
+            ['hpercode' => '000006001', 'patlast' => 'SANTOS', 'patfirst' => 'ICU'],
+            ['hpercode' => '000006002', 'patlast' => 'REYES', 'patfirst' => 'NICU'],
+        ]);
+        $db->table('henctr')->insert([
+            ['enccode' => 'ENC-ICU-WARD', 'hpercode' => '000006001', 'encdate' => '2026-12-16 08:00:00', 'toecode' => 'ADM'],
+            ['enccode' => 'ENC-NICU-WARD', 'hpercode' => '000006002', 'encdate' => '2026-12-16 08:10:00', 'toecode' => 'ADM'],
+        ]);
+        $db->table('hadmlog')->insert([
+            ['enccode' => 'ENC-ICU-WARD', 'hpercode' => '000006001', 'admdate' => '2026-12-16 08:00:00', 'admstat' => 'A'],
+            ['enccode' => 'ENC-NICU-WARD', 'hpercode' => '000006002', 'admdate' => '2026-12-16 08:10:00', 'admstat' => 'A'],
+        ]);
+        $db->table('hpatroom')->insert([
+            ['enccode' => 'ENC-ICU-WARD', 'wardcode' => 'ICU', 'patrmstat' => 'A', 'hprdate' => '2026-12-16'],
+            ['enccode' => 'ENC-NICU-WARD', 'wardcode' => 'NICU', 'patrmstat' => 'A', 'hprdate' => '2026-12-16'],
+        ]);
+
+        // Incoming baby routed from OB Ward requiring NICU clearance
+        ClearanceTransaction::create([
+            'enccode' => 'ENC-OB-BABY-INCOMING',
+            'hospital_number' => '000006099',
+            'patient_name' => 'CRUZ, BABY',
+            'room_ward' => 'OB Ward',
+            'disposition' => 'Improved',
+            'overall_status' => 'Routing in Progress',
+            'requires_nicu' => true,
+        ]);
+
+        $icuUser = User::factory()->create(['department' => 'ICU']);
+        $nicuUser = User::factory()->create(['department' => 'NICU']);
+
+        // ICU opens Ward dashboard, can look up and route patients, and cannot clear or post pending remarks
+        $this->actingAs($icuUser)
+            ->get('/?search=000006001')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Dashboard/Ward')
+                ->where('patient.enccode', 'ENC-ICU-WARD')
+                ->where('patient.can_route', true)
+                ->has('incomingNicuPending', 0)
+            );
+
+        $this->actingAs($icuUser)
+            ->post('/transactions', [
+                'enccode' => 'ENC-ICU-WARD',
+                'hospital_number' => '000006001',
+                'patient_name' => 'SANTOS, ICU',
+                'disposition' => 'Improved',
+            ])
+            ->assertRedirect();
+
+        $this->assertDatabaseHas('clearance_transactions', [
+            'enccode' => 'ENC-ICU-WARD',
+            'room_ward' => 'ICU',
+        ]);
+
+        $this->actingAs($icuUser)
+            ->post('/clearance', [
+                'enccode' => 'ENC-OB-BABY-INCOMING',
+                'department' => 'ICU',
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($icuUser)
+            ->post('/clearance/pending-remarks', [
+                'enccode' => 'ENC-OB-BABY-INCOMING',
+                'department' => 'ICU',
+                'remarks' => 'Test',
+            ])
+            ->assertForbidden();
+
+        // NICU opens Ward dashboard, sees incoming NICU clearances, can route its own patient AND clear incoming baby
+        $this->actingAs($nicuUser)
+            ->get('/?search=000006002')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Dashboard/Ward')
+                ->where('patient.enccode', 'ENC-NICU-WARD')
+                ->where('patient.can_route', true)
+                ->has('incomingNicuPending', 1)
+                ->where('incomingNicuPending.0.enccode', 'ENC-OB-BABY-INCOMING')
+            );
+
+        $this->actingAs($nicuUser)
+            ->post('/transactions', [
+                'enccode' => 'ENC-NICU-WARD',
+                'hospital_number' => '000006002',
+                'patient_name' => 'REYES, NICU',
+                'disposition' => 'Improved',
+                'requires_nicu' => false,
+            ])
+            ->assertRedirect();
+
+        $this->assertDatabaseHas('clearance_transactions', [
+            'enccode' => 'ENC-NICU-WARD',
+            'room_ward' => 'NICU',
+            'requires_nicu' => true,
+        ]);
+
+        // Both the OB incoming baby and NICU's own routed patient appear in NICU Clearances
+        $this->actingAs($nicuUser)
+            ->get('/')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Dashboard/Ward')
+                ->has('activeQueue', 1)
+                ->where('activeQueue.0.enccode', 'ENC-NICU-WARD')
+                ->has('incomingNicuPending', 2)
+            );
+
+        $this->actingAs($nicuUser)
+            ->post('/clearance', [
+                'enccode' => 'ENC-OB-BABY-INCOMING',
+                'department' => 'NICU',
+            ])
+            ->assertRedirect();
+
+        $this->actingAs($nicuUser)
+            ->post('/clearance', [
+                'enccode' => 'ENC-NICU-WARD',
+                'department' => 'NICU',
+            ])
+            ->assertRedirect();
+
+        $this->assertDatabaseHas('clearance_logs', [
+            'enccode' => 'ENC-OB-BABY-INCOMING',
+            'department' => 'NICU',
+        ]);
+        $this->assertDatabaseHas('clearance_logs', [
+            'enccode' => 'ENC-NICU-WARD',
+            'department' => 'NICU',
+        ]);
+
+        $this->actingAs($nicuUser)
+            ->get('/')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Dashboard/Ward')
+                ->has('activeQueue', 1)
+                ->where('activeQueue.0.enccode', 'ENC-NICU-WARD')
+                ->has('incomingNicuPending', 0)
+                ->has('incomingNicuHistory', 2)
+            );
+    }
+
+    public function test_live_admitted_wards_pull_currently_admitted_patients_and_print_f07_philhealth_status(): void
+    {
+        $schema = Schema::connection('ihomis');
+        $schema->table('henctr', function (Blueprint $table) {
+            $table->string('phicclaim')->nullable();
+        });
+        $schema->table('hadmlog', function (Blueprint $table) {
+            $table->string('disnotice')->nullable();
+        });
+        $schema->create('hpatcon', function (Blueprint $table) {
+            $table->string('enccode')->primary();
+            $table->string('nbb')->nullable();
+        });
+
+        $db = DB::connection('ihomis');
+        $db->table('hperson')->insert([
+            ['hpercode' => '000007001', 'patlast' => 'ALBA', 'patfirst' => 'LUZ'],
+            ['hpercode' => '000007002', 'patlast' => 'BESA', 'patfirst' => 'MARCO'],
+            ['hpercode' => '000007003', 'patlast' => 'CRUZ', 'patfirst' => 'TRANSFERRED'],
+            ['hpercode' => '000007004', 'patlast' => 'DIZON', 'patfirst' => 'DISCHARGED'],
+            ['hpercode' => '000007005', 'patlast' => 'ESTEBAN', 'patfirst' => 'ER'],
+        ]);
+        $db->table('henctr')->insert([
+            ['enccode' => 'ENC-LIVE-SUR-PHIC', 'hpercode' => '000007001', 'encdate' => '2026-12-16 08:00:00', 'toecode' => 'ADM', 'phicclaim' => 'Y'],
+            ['enccode' => 'ENC-LIVE-SUR-NON', 'hpercode' => '000007002', 'encdate' => '2026-12-16 08:10:00', 'toecode' => 'ADM', 'phicclaim' => 'N'],
+            ['enccode' => 'ENC-LIVE-XFER', 'hpercode' => '000007003', 'encdate' => '2026-12-16 08:20:00', 'toecode' => 'ADM', 'phicclaim' => 'Y'],
+            ['enccode' => 'ENC-LIVE-DISCH', 'hpercode' => '000007004', 'encdate' => '2026-12-14 08:00:00', 'toecode' => 'ADM', 'phicclaim' => 'Y'],
+            ['enccode' => 'ENC-LIVE-ER', 'hpercode' => '000007005', 'encdate' => '2026-12-16 09:00:00', 'toecode' => 'ER', 'phicclaim' => 'Y'],
+        ]);
+        $db->table('hadmlog')->insert([
+            ['enccode' => 'ENC-LIVE-SUR-PHIC', 'hpercode' => '000007001', 'admdate' => '2026-12-16 08:00:00', 'admstat' => 'A', 'disnotice' => 'Y'],
+            ['enccode' => 'ENC-LIVE-SUR-NON', 'hpercode' => '000007002', 'admdate' => '2026-12-16 08:10:00', 'admstat' => 'A', 'disnotice' => 'N'],
+            ['enccode' => 'ENC-LIVE-XFER', 'hpercode' => '000007003', 'admdate' => '2026-12-16 08:20:00', 'admstat' => 'A', 'disnotice' => 'Y'],
+            ['enccode' => 'ENC-LIVE-DISCH', 'hpercode' => '000007004', 'admdate' => '2026-12-14 08:00:00', 'admstat' => 'I', 'disnotice' => 'Y'],
+        ]);
+        $db->table('hpatroom')->insert([
+            ['enccode' => 'ENC-LIVE-SUR-PHIC', 'wardcode' => 'FMSUR', 'patrmstat' => 'A', 'hprdate' => '2026-12-16', 'hprtime' => '08:00:00'],
+            ['enccode' => 'ENC-LIVE-SUR-NON', 'wardcode' => 'MLSUR', 'patrmstat' => 'A', 'hprdate' => '2026-12-16', 'hprtime' => '08:10:00'],
+            // Patient transferred out from FMSUR to OBGYN -> must NOT appear in Surgical Ward
+            ['enccode' => 'ENC-LIVE-XFER', 'wardcode' => 'FMSUR', 'patrmstat' => 'I', 'hprdate' => '2026-12-16', 'hprtime' => '08:20:00'],
+            ['enccode' => 'ENC-LIVE-XFER', 'wardcode' => 'OBGYN', 'patrmstat' => 'A', 'hprdate' => '2026-12-16', 'hprtime' => '10:00:00'],
+            ['enccode' => 'ENC-LIVE-DISCH', 'wardcode' => 'FMSUR', 'patrmstat' => 'A', 'hprdate' => '2026-12-14', 'hprtime' => '08:00:00'],
+        ]);
+
+        ClearanceTransaction::create([
+            'enccode' => 'ENC-LIVE-SUR-PHIC',
+            'hospital_number' => '000007001',
+            'patient_name' => 'ALBA, LUZ',
+            'room_ward' => 'Surgical Ward',
+            'disposition' => 'Improved',
+            'overall_status' => 'Routing in Progress',
+        ]);
+        ClearanceTransaction::create([
+            'enccode' => 'ENC-LIVE-SUR-NON',
+            'hospital_number' => '000007002',
+            'patient_name' => 'BESA, MARCO',
+            'room_ward' => 'Surgical Ward',
+            'disposition' => 'Improved',
+            'overall_status' => 'Cleared',
+        ]);
+        ClearanceTransaction::create([
+            'enccode' => 'ENC-LIVE-ER',
+            'hospital_number' => '000007005',
+            'patient_name' => 'ESTEBAN, ER',
+            'room_ward' => 'Emergency Room',
+            'disposition' => 'Improved',
+            'overall_status' => 'Cleared',
+        ]);
+
+        $surgUser = User::factory()->create(['department' => 'Surgical Ward']);
+        $erUser = User::factory()->create(['department' => 'Emergency Room']);
+        $hduUser = User::factory()->create(['department' => 'HDU']);
+
+        // Surgical Ward pulls only its 2 current active admissions (excludes transferred & discharged)
+        $this->actingAs($surgUser)
+            ->get('/')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Dashboard/Ward')
+                ->has('admittedPatients', 2)
+                ->where('admittedPatients', fn ($list) => collect($list)->contains('enccode', 'ENC-LIVE-SUR-PHIC')
+                    && collect($list)->contains('enccode', 'ENC-LIVE-SUR-NON')
+                    && ! collect($list)->contains('enccode', 'ENC-LIVE-XFER')
+                    && ! collect($list)->contains('enccode', 'ENC-LIVE-DISCH')
+                    && collect($list)->firstWhere('enccode', 'ENC-LIVE-SUR-PHIC')['is_philhealth'] === true
+                    && collect($list)->firstWhere('enccode', 'ENC-LIVE-SUR-PHIC')['has_mgh'] === true
+                    && collect($list)->firstWhere('enccode', 'ENC-LIVE-SUR-NON')['is_philhealth'] === false
+                    && collect($list)->firstWhere('enccode', 'ENC-LIVE-SUR-NON')['has_mgh'] === false)
+            );
+
+        // ER and HDU/Outpatient do not pull admittedPatients
+        $this->actingAs($erUser)
+            ->get('/')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->has('admittedPatients', 0));
+
+        $this->actingAs($hduUser)
+            ->get('/')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->has('admittedPatients', 0));
+
+        // Live F07 print receives isPhilHealth for admitted wards and null for ER
+        $this->actingAs($surgUser)
+            ->get('/print-clearance/document?enccode=ENC-LIVE-SUR-PHIC')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Clearance/PrintF07')
+                ->where('isPhilHealth', true)
+            );
+
+        $this->actingAs($surgUser)
+            ->get('/print-clearance/document?enccode=ENC-LIVE-SUR-NON')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Clearance/PrintF07')
+                ->where('isPhilHealth', false)
+            );
+
+        $this->actingAs($erUser)
+            ->get('/print-clearance/document?enccode=ENC-LIVE-ER')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Clearance/PrintF07')
+                ->where('isPhilHealth', null)
             );
     }
 }

@@ -27,6 +27,10 @@ class DischargeIhomisService
             ? trim($requestedEnccode)
             : (str_contains($cleanQuery, '/') ? $cleanQuery : null);
 
+        if (IctDemoService::isActive()) {
+            return $this->lookupFromLocalClearance($cleanQuery, $targetEnccode);
+        }
+
         try {
             $db = DB::connection('ihomis');
             $hpercode = null;
@@ -235,7 +239,7 @@ class DischargeIhomisService
      */
     private function fetchMembershipMapSafe(array $enccodes): array
     {
-        if (empty($enccodes)) {
+        if (empty($enccodes) || IctDemoService::isActive()) {
             return [];
         }
 

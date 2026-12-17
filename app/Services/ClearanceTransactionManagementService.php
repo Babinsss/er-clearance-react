@@ -103,7 +103,7 @@ class ClearanceTransactionManagementService
                 'has_oxygen' => (bool) ($validated['has_oxygen'] ?? false),
                 'oxygen_remarks' => ($validated['has_oxygen'] ?? false) ? $validated['oxygen_remarks'] : null,
                 'requires_or' => $allowsAdditionalClearance && (bool) ($validated['requires_or'] ?? false),
-                'requires_nicu' => $allowsAdditionalClearance && (bool) ($validated['requires_nicu'] ?? false),
+                'requires_nicu' => $allowsAdditionalClearance && (DepartmentRoleResolver::isNicu((string) $validated['room_ward']) || (bool) ($validated['requires_nicu'] ?? false)),
                 'requires_hdu' => $allowsAdditionalClearance && (bool) ($validated['requires_hdu'] ?? false),
             ]);
 

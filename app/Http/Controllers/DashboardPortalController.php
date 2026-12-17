@@ -31,7 +31,10 @@ class DashboardPortalController extends Controller
             return app(BillingController::class)->index($request);
         }
 
-        if (DepartmentRoleResolver::isCostCenter((string) $user->department)) {
+        if (
+            DepartmentRoleResolver::isCostCenter((string) $user->department)
+            && !DepartmentRoleResolver::isHdu((string) $user->department)
+        ) {
             return $this->buildCostCenterResponse($request, $user);
         }
 
@@ -203,57 +206,96 @@ class DashboardPortalController extends Controller
     private function buildWardResponse(Request $request, $user)
     {
         $search = $request->input('search');
-        [$activeQueue, $clearedQueue] = ClearanceController::getWardTrackerQueues($user->department);
-        [$incomingNicuPending, $incomingNicuHistory] = $this->buildIncomingNicuQueues((string) ($user->department ?? ''));
+        $stationDepartment = (string) ($user->department ?? '');
+        $routingTargetWard = DepartmentRoleResolver::isHdu($stationDepartment)
+            ? 'Outpatient'
+            : $stationDepartment;
 
-        $lookup = ClearanceController::lookupPatientForRouting($search, $user->department);
+        [$activeQueue, $clearedQueue] = ClearanceController::getWardTrackerQueues($routingTargetWard);
+        [$incomingClearancePending, $incomingClearanceHistory] = self::buildIncomingStationClearanceQueues($stationDepartment);
+        $admittedPatients = ClearanceController::getAdmittedPatientsForWard($routingTargetWard);
+        $isNicuStation = DepartmentRoleResolver::isNicu($stationDepartment);
+
+        $lookup = ClearanceController::lookupPatientForRouting($search, $routingTargetWard);
 
         return Inertia::render('Dashboard/Ward', [
             'searchQuery' => $search ?? '',
+            'routingTargetWard' => $routingTargetWard,
             'patient' => $lookup['patient'],
             'clearances' => $lookup['clearances'],
             'activeQueue' => $activeQueue,
             'clearedQueue' => $clearedQueue,
-            'incomingNicuPending' => $incomingNicuPending,
-            'incomingNicuHistory' => $incomingNicuHistory,
+            'admittedPatients' => $admittedPatients,
+            'incomingClearancePending' => $incomingClearancePending,
+            'incomingClearanceHistory' => $incomingClearanceHistory,
+            'incomingNicuPending' => $isNicuStation ? $incomingClearancePending : [],
+            'incomingNicuHistory' => $isNicuStation ? $incomingClearanceHistory : [],
         ]);
     }
 
-    private function buildIncomingNicuQueues(string $department): array
+    public static function buildIncomingNicuQueues(string $department): array
     {
-        if (!DepartmentRoleResolver::isNicu($department)) {
+        return self::buildIncomingStationClearanceQueues($department);
+    }
+
+    public static function buildIncomingStationClearanceQueues(string $department): array
+    {
+        $canonicalDept = DepartmentRoleResolver::isNicu($department)
+            ? 'NICU'
+            : (DepartmentRoleResolver::isHdu($department) ? 'HDU' : null);
+
+        if ($canonicalDept === null) {
             return [[], []];
         }
 
-        $nicuClearedLogs = ClearanceLog::orderBy('created_at', 'desc')
+        $clearedLogs = ClearanceLog::orderBy('created_at', 'desc')
             ->get()
-            ->filter(fn ($log) => BillingController::departmentsMatch('NICU', (string) $log->department))
+            ->filter(fn ($log) => BillingController::departmentsMatch($canonicalDept, (string) $log->department))
             ->unique('enccode')
             ->keyBy('enccode');
 
-        $nicuClearedLogs = ClearanceController::syncStaleClearanceLogsForDepartment(
-            'NICU',
-            $nicuClearedLogs
+        $clearedLogs = ClearanceController::syncStaleClearanceLogsForDepartment(
+            $canonicalDept,
+            $clearedLogs
         );
-        $nicuClearedEnccodes = $nicuClearedLogs->keys()->toArray();
+        $clearedEnccodes = $clearedLogs->keys()->toArray();
 
-        $nicuPendingTxns = ClearanceTransaction::where('requires_nicu', true)
-            ->where('room_ward', '!=', $department)
-            ->whereNotIn('overall_status', ['Cleared', 'Cancelled', 'Archived'])
-            ->whereNotIn('enccode', $nicuClearedEnccodes)
-            ->orderBy('created_at', 'desc')
-            ->get();
+        $applyScope = function ($query) use ($canonicalDept) {
+            if ($canonicalDept === 'NICU') {
+                $query->where(function ($sub) {
+                    $sub->where('requires_nicu', true)
+                        ->orWhere('room_ward', 'like', '%NICU%')
+                        ->orWhere('room_ward', 'like', '%Neonatal%');
+                });
 
-        $nicuRemarksByEnccode = ClearancePendingRemark::whereIn('enccode', $nicuPendingTxns->pluck('enccode'))
+                return;
+            }
+
+            $hduWards = ['Outpatient', 'Outpatient Department', 'OPD', 'Hemodialysis Ward', 'Hemodialysis', 'Dialysis Unit', 'Dialysis'];
+            $query->where(function ($sub) use ($hduWards) {
+                $sub->where('requires_hdu', true);
+                foreach ($hduWards as $ward) {
+                    $sub->orWhere('room_ward', 'like', "%{$ward}%");
+                }
+            });
+        };
+
+        $pendingTxnsQuery = ClearanceTransaction::whereNotIn('overall_status', ['Cleared', 'Cancelled', 'Archived'])
+            ->whereNotIn('enccode', $clearedEnccodes)
+            ->orderBy('created_at', 'desc');
+        $applyScope($pendingTxnsQuery);
+        $pendingTxns = $pendingTxnsQuery->get();
+
+        $remarksByEnccode = ClearancePendingRemark::whereIn('enccode', $pendingTxns->pluck('enccode'))
             ->with('user:id,name')
             ->get()
             ->groupBy('enccode');
 
-        $incomingNicuPending = $nicuPendingTxns
-            ->map(function ($txn) use ($nicuRemarksByEnccode) {
+        $incomingPending = $pendingTxns
+            ->map(function ($txn) use ($canonicalDept, $remarksByEnccode) {
                 $matchedRemark = BillingController::matchDepartmentRemark(
-                    'NICU',
-                    $nicuRemarksByEnccode->get($txn->enccode, collect())
+                    $canonicalDept,
+                    $remarksByEnccode->get($txn->enccode, collect())
                 );
 
                 return [
@@ -274,13 +316,13 @@ class DashboardPortalController extends Controller
             })
             ->values();
 
-        $incomingNicuHistory = ClearanceTransaction::where('requires_nicu', true)
-            ->where('room_ward', '!=', $department)
-            ->where('overall_status', '!=', 'Cancelled')
-            ->whereIn('enccode', $nicuClearedEnccodes)
+        $historyQuery = ClearanceTransaction::where('overall_status', '!=', 'Cancelled')
+            ->whereIn('enccode', $clearedEnccodes)
             ->orderBy('updated_at', 'desc')
-            ->take(100)
-            ->get()
+            ->take(100);
+        $applyScope($historyQuery);
+
+        $incomingHistory = $historyQuery->get()
             ->map(fn ($txn) => [
                 'enccode' => $txn->enccode,
                 'hospital_number' => $txn->hospital_number,
@@ -288,10 +330,10 @@ class DashboardPortalController extends Controller
                 'ward' => $txn->room_ward,
                 'disposition' => $txn->disposition,
                 'overall_status' => $txn->overall_status,
-                'cleared_date' => $nicuClearedLogs[$txn->enccode]->created_at->toIso8601String(),
+                'cleared_date' => $clearedLogs[$txn->enccode]->created_at->toIso8601String(),
             ])
             ->values();
 
-        return [$incomingNicuPending, $incomingNicuHistory];
+        return [$incomingPending, $incomingHistory];
     }
 }

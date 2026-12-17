@@ -9,6 +9,7 @@ use App\Models\ClearanceLog;
 use App\Models\ClearanceTransaction;
 use App\Services\ClearanceTransactionManagementService;
 use App\Services\DepartmentRoleResolver;
+use App\Services\IctDemoService;
 use App\Services\TurnaroundAnalyticsService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -41,23 +42,27 @@ class AdminController extends Controller
             ];
         });
         $departments = Department::orderBy('category')->orderBy('name')->get();
-        $ihomisWards = [];
-        try {
-            $ihomisWards = DB::connection('ihomis')
-                ->table('hward')
-                ->orderBy('wardstat')
-                ->orderBy('wardname')
-                ->select(['wardcode', 'wardname', 'wardstat'])
-                ->get()
-                ->map(fn ($w) => [
-                    'wardcode' => strtoupper(trim((string) $w->wardcode)),
-                    'wardname' => trim((string) $w->wardname),
-                    'wardstat' => strtoupper(trim((string) $w->wardstat)),
-                ])
-                ->values()
-                ->all();
-        } catch (\Throwable) {
+        if (IctDemoService::isActive()) {
+            $ihomisWards = IctDemoService::demoIhomisWards();
+        } else {
             $ihomisWards = [];
+            try {
+                $ihomisWards = DB::connection('ihomis')
+                    ->table('hward')
+                    ->orderBy('wardstat')
+                    ->orderBy('wardname')
+                    ->select(['wardcode', 'wardname', 'wardstat'])
+                    ->get()
+                    ->map(fn ($w) => [
+                        'wardcode' => strtoupper(trim((string) $w->wardcode)),
+                        'wardname' => trim((string) $w->wardname),
+                        'wardstat' => strtoupper(trim((string) $w->wardstat)),
+                    ])
+                    ->values()
+                    ->all();
+            } catch (\Throwable) {
+                $ihomisWards = [];
+            }
         }
 
         $holidays = Holiday::orderBy('holiday_date', 'asc')
@@ -139,6 +144,9 @@ class AdminController extends Controller
     public function deleteUser(Request $request, $id)
     {
         if ($request->user()->department !== 'ICT / Admin') abort(403);
+        if (IctDemoService::isActive() && (int) $id === (int) $request->user()->id) {
+            return back()->withErrors(['user' => 'Cannot delete your active demo session account.']);
+        }
         User::findOrFail($id)->delete();
         return back();
     }
@@ -299,5 +307,104 @@ class AdminController extends Controller
         $this->transactionService->deleteTransaction($tx);
 
         return back();
+    }
+
+    // --- ICT DEMO MODE ---
+    public function enableDemo(Request $request)
+    {
+        if (! DepartmentRoleResolver::isAdmin($request->user()?->department)) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        IctDemoService::ensureInitialized($request->user());
+        $request->session()->put(IctDemoService::SESSION_KEY, true);
+        $request->session()->put(
+            IctDemoService::SESSION_VERSION_KEY,
+            ((int) $request->session()->get(IctDemoService::SESSION_VERSION_KEY, 0)) + 1
+        );
+
+        return back();
+    }
+
+    public function disableDemo(Request $request)
+    {
+        if (! DepartmentRoleResolver::isAdmin($request->user()?->department)) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $request->session()->forget(IctDemoService::SESSION_KEY);
+
+        return back();
+    }
+
+    public function resetDemo(Request $request)
+    {
+        if (! DepartmentRoleResolver::isAdmin($request->user()?->department)) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        IctDemoService::resetForUser($request->user());
+        $request->session()->put(IctDemoService::SESSION_KEY, true);
+        $request->session()->put(
+            IctDemoService::SESSION_VERSION_KEY,
+            ((int) $request->session()->get(IctDemoService::SESSION_VERSION_KEY, 0)) + 1
+        );
+
+        return back();
+    }
+
+    public function demoWardRouting(Request $request)
+    {
+        if (! DepartmentRoleResolver::isAdmin($request->user()?->department)) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        if (! IctDemoService::isEnabled($request)) {
+            return redirect()->route('admin.index');
+        }
+
+        $demoWard = IctDemoService::resolveDemoWard($request);
+        $routingTargetWard = IctDemoService::resolveDemoRoutingTargetWard($demoWard);
+        $search = $request->input('search');
+        [$activeQueue, $clearedQueue] = ClearanceController::getWardTrackerQueues($routingTargetWard);
+        [$incomingNicuPending, $incomingNicuHistory] = DashboardPortalController::buildIncomingStationClearanceQueues($demoWard);
+        $admittedPatients = IctDemoService::demoAdmittedPatientsForWard($routingTargetWard);
+        $lookup = ClearanceController::lookupPatientForRouting($search, $routingTargetWard);
+
+        return Inertia::render('Dashboard/Ward', [
+            'searchQuery' => $search ?? '',
+            'routingTargetWard' => $routingTargetWard,
+            'patient' => $lookup['patient'],
+            'clearances' => $lookup['clearances'],
+            'activeQueue' => $activeQueue,
+            'clearedQueue' => $clearedQueue,
+            'admittedPatients' => $admittedPatients,
+            'incomingClearancePending' => $incomingNicuPending,
+            'incomingClearanceHistory' => $incomingNicuHistory,
+            'incomingNicuPending' => $incomingNicuPending,
+            'incomingNicuHistory' => $incomingNicuHistory,
+            'demoWard' => $demoWard,
+            'demoWardOptions' => IctDemoService::demoWardOptions(),
+            'demoQuickPatients' => IctDemoService::demoPatientsForWard($demoWard),
+        ]);
+    }
+
+    public function setDemoWard(Request $request)
+    {
+        if (! DepartmentRoleResolver::isAdmin($request->user()?->department)) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        if (! IctDemoService::isEnabled($request)) {
+            return redirect()->route('admin.index');
+        }
+
+        $validated = $request->validate([
+            'ward' => 'required|string|in:' . implode(',', IctDemoService::demoWardOptions()),
+        ]);
+
+        $request->session()->put(IctDemoService::SESSION_WARD_KEY, $validated['ward']);
+
+        return redirect()->route('admin.demo.ward');
     }
 }

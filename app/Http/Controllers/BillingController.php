@@ -60,7 +60,7 @@ class BillingController extends Controller
                 $required[] = 'OR';
             }
 
-            if ($requiresNicu && !$isNicuWard && !in_array('NICU', $required, true)) {
+            if (($isNicuWard || $requiresNicu) && !in_array('NICU', $required, true)) {
                 $required[] = 'NICU';
             }
 

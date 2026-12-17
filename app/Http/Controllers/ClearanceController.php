@@ -8,6 +8,7 @@ use App\Models\ClearanceRerouteHistory;
 use App\Models\Department;
 use App\Services\DepartmentOperatingHours;
 use App\Services\DepartmentRoleResolver;
+use App\Services\IctDemoService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -83,18 +84,41 @@ class ClearanceController extends Controller
             ->select('clearance_logs.department', 'users.name', 'clearance_logs.created_at')
             ->get();
 
+        $isPhilHealth = null;
+        if (DepartmentRoleResolver::isAdmittedWard((string) $transaction->room_ward)) {
+            $philHealthMap = IctDemoService::isActive()
+                ? IctDemoService::demoPhilHealthMap([(string) $transaction->enccode])
+                : self::fetchEncounterPhilHealthMap(DB::connection('ihomis'), [(string) $transaction->enccode]);
+            $isPhilHealth = $philHealthMap[(string) $transaction->enccode] ?? null;
+        }
+
         return Inertia::render('Clearance/PrintF07', [
             'transaction' => $transaction,
             'logs' => $logs,
+            'isPhilHealth' => $isPhilHealth,
         ]);
     }
 
     public function show(\Illuminate\Http\Request $request, $enccode)
     {
-        $db = \Illuminate\Support\Facades\DB::connection('ihomis');
         $transaction = \App\Models\ClearanceTransaction::where('enccode', $enccode)->first();
 
-        $orders = $this->collectDepartmentOrders($db, (string) $enccode, $transaction);
+        if (\App\Services\IctDemoService::isActive()) {
+            $orders = [
+                'labOrders' => [],
+                'radOrders' => [],
+                'pharmaOrders' => [],
+                'csrOrders' => [],
+                'cardioOrders' => [],
+                'orOrders' => [],
+                'lrdrOrders' => [],
+                'nicuOrders' => [],
+                'hduOrders' => [],
+            ];
+        } else {
+            $db = \Illuminate\Support\Facades\DB::connection('ihomis');
+            $orders = $this->collectDepartmentOrders($db, (string) $enccode, $transaction);
+        }
 
         $clearedDepartments = \App\Models\ClearanceLog::where('enccode', $enccode)
             ->pluck('department')
@@ -722,7 +746,10 @@ class ClearanceController extends Controller
         ]);
 
         $userDept = trim((string) ($request->user()->department ?? ''));
-        if ($userDept !== 'ICT / Admin' && !BillingController::departmentsMatch($validated['department'], $userDept)) {
+        $isAuthorizedClearer = $userDept === 'ICT / Admin'
+            || ($this->isCostCenterDepartment($userDept) && BillingController::departmentsMatch($validated['department'], $userDept));
+
+        if (!$isAuthorizedClearer) {
             abort(403, 'You are not authorized to clear this department.');
         }
 
@@ -774,6 +801,10 @@ class ClearanceController extends Controller
 
         $user = $request->user();
         $userDept = trim((string) ($user->department ?? ''));
+
+        if (IctDemoService::isActive() && DepartmentRoleResolver::isAdmin($userDept)) {
+            $userDept = IctDemoService::resolveDemoWard($request);
+        }
         $isNicuWard = strtoupper($userDept) === 'NICU' || str_contains(strtolower($userDept), 'neonatal');
         $isCostCenter = $this->isCostCenterDepartment($userDept);
 
@@ -823,6 +854,10 @@ class ClearanceController extends Controller
     {
         $user = $request->user();
         $userDept = trim((string) ($user->department ?? ''));
+
+        if (IctDemoService::isActive() && DepartmentRoleResolver::isAdmin($userDept)) {
+            $userDept = IctDemoService::resolveDemoWard($request);
+        }
 
         if (!$this->isCostCenterDepartment($userDept)) {
             abort(403, 'Unauthorized access to cost center daily reports.');
@@ -913,6 +948,10 @@ class ClearanceController extends Controller
 
         $user = $request->user();
         $userDept = trim((string) ($user->department ?? ''));
+
+        if (IctDemoService::isActive() && DepartmentRoleResolver::isAdmin($userDept)) {
+            $userDept = IctDemoService::resolveDemoWard($request);
+        }
 
         if (!$this->isAdmittedWardDepartment($userDept)) {
             abort(403, 'Re-route clearance is only available to admitted ward stations.');
@@ -1008,9 +1047,13 @@ class ClearanceController extends Controller
         $userDeptUpper = strtoupper(trim((string) ($request->user()->department ?? '')));
         $isOrUser = $userDeptUpper === 'OR' || $userDeptUpper === 'OPERATING ROOM';
         $isHduUser = $userDeptUpper === 'HDU' || $userDeptUpper === 'CKD' || str_contains($userDeptUpper, 'DIALYSIS');
-        $targetWard = $isOrUser
-            ? 'Emergency Room'
-            : ($isHduUser ? 'Outpatient' : $request->user()->department);
+        if (IctDemoService::isActive() && DepartmentRoleResolver::isAdmin($request->user()->department)) {
+            $targetWard = IctDemoService::resolveDemoRoutingTargetWard(IctDemoService::resolveDemoWard($request));
+        } else {
+            $targetWard = $isOrUser
+                ? 'Emergency Room'
+                : ($isHduUser ? 'Outpatient' : $request->user()->department);
+        }
 
         $wardDept = strtolower(trim($targetWard ?? ''));
         $isErWard = $wardDept === 'emergency room' || $wardDept === 'er' || str_contains($wardDept, 'emergency');
@@ -1095,7 +1138,7 @@ class ClearanceController extends Controller
                 'has_oxygen' => $request->has_oxygen ?? false,
                 'oxygen_remarks' => $request->oxygen_remarks,
                 'requires_or' => $allowsAdditionalClearance && (bool) ($request->requires_or ?? false),
-                'requires_nicu' => $allowsAdditionalClearance && (bool) ($request->requires_nicu ?? false),
+                'requires_nicu' => $allowsAdditionalClearance && (DepartmentRoleResolver::isNicu((string) $targetWard) || (bool) ($request->requires_nicu ?? false)),
                 'requires_hdu' => $allowsAdditionalClearance && (bool) ($request->requires_hdu ?? false),
                 'encoded_by' => $request->user()->name,
             ]
@@ -1104,6 +1147,142 @@ class ClearanceController extends Controller
         self::recalculateStatus($request->enccode);
 
         return back();
+    }
+
+    /**
+     * Pull all currently admitted patients in a specific ward (excluding ER and Outpatient)
+     * with their PhilHealth / Non-PhilHealth status and local routing state.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public static function getAdmittedPatientsForWard(string $wardName): array
+    {
+        if (!DepartmentRoleResolver::isAdmittedWard($wardName)) {
+            return [];
+        }
+
+        if (IctDemoService::isActive()) {
+            return IctDemoService::demoAdmittedPatientsForWard($wardName);
+        }
+
+        $allowedCodes = DepartmentRoleResolver::getAllowedIhomisWardCodes($wardName);
+        $isCriticalOpenWard = DepartmentRoleResolver::isIcu($wardName) || DepartmentRoleResolver::isNicu($wardName);
+        if (empty($allowedCodes) && !$isCriticalOpenWard) {
+            return [];
+        }
+
+        try {
+            $ihomis = DB::connection('ihomis');
+
+            $query = $ihomis->table('hadmlog as a')
+                ->join('henctr as e', 'a.enccode', '=', 'e.enccode')
+                ->join('hperson as p', 'a.hpercode', '=', 'p.hpercode')
+                ->where('a.admstat', 'A')
+                ->where('e.toecode', 'ADM');
+
+            if (!empty($allowedCodes)) {
+                $query->whereExists(function ($sub) use ($allowedCodes) {
+                    $sub->select(DB::raw(1))
+                        ->from('hpatroom as pr')
+                        ->whereColumn('pr.enccode', 'a.enccode')
+                        ->whereIn('pr.wardcode', $allowedCodes);
+                });
+            }
+
+            $rows = $query->orderBy('a.admdate', 'desc')
+                ->limit(500)
+                ->select([
+                    'a.enccode',
+                    'a.hpercode',
+                    'a.admdate',
+                    'p.patlast',
+                    'p.patfirst',
+                ])
+                ->get();
+
+            if ($rows->isEmpty()) {
+                return [];
+            }
+
+            $enccodes = $rows->pluck('enccode')->map(fn ($e) => (string) $e)->all();
+
+            $roomByEnccode = $ihomis->table('hpatroom as pr')
+                ->leftJoin('hward as w', 'pr.wardcode', '=', 'w.wardcode')
+                ->whereIn('pr.enccode', $enccodes)
+                ->orderByRaw("CASE WHEN pr.patrmstat = 'A' THEN 0 ELSE 1 END ASC")
+                ->orderByDesc('pr.hprdate')
+                ->orderByDesc('pr.hprtime')
+                ->select(['pr.enccode', 'pr.wardcode', 'w.wardname'])
+                ->get()
+                ->unique('enccode')
+                ->keyBy('enccode');
+
+            if (!empty($allowedCodes)) {
+                $rows = $rows->filter(function ($row) use ($roomByEnccode, $allowedCodes) {
+                    $room = $roomByEnccode->get($row->enccode);
+                    $currentCode = $room?->wardcode ? strtoupper(trim((string) $room->wardcode)) : '';
+
+                    return $currentCode !== '' && in_array($currentCode, $allowedCodes, true);
+                })->values();
+
+                if ($rows->isEmpty()) {
+                    return [];
+                }
+
+                $enccodes = $rows->pluck('enccode')->map(fn ($e) => (string) $e)->all();
+            }
+
+            $philHealthMap = self::fetchEncounterPhilHealthMap($ihomis, $enccodes);
+            $mghSet = [];
+            try {
+                $mghRows = $ihomis->table('hadmlog')
+                    ->whereIn('enccode', $enccodes)
+                    ->select(['enccode', 'disnotice'])
+                    ->get();
+                foreach ($mghRows as $mr) {
+                    if (strtoupper(trim((string) ($mr->disnotice ?? ''))) === 'Y') {
+                        $mghSet[(string) $mr->enccode] = true;
+                    }
+                }
+            } catch (\Throwable) {
+                $mghSet = [];
+            }
+
+            $transactionsByEnccode = ClearanceTransaction::whereIn('enccode', $enccodes)
+                ->where('overall_status', '!=', 'Cancelled')
+                ->get()
+                ->keyBy('enccode');
+
+            return $rows->map(function ($row) use ($roomByEnccode, $philHealthMap, $mghSet, $transactionsByEnccode) {
+                $enc = (string) $row->enccode;
+                $room = $roomByEnccode->get($enc);
+                $tx = $transactionsByEnccode->get($enc);
+                $fullName = trim((string) $row->patlast) . ', ' . trim((string) $row->patfirst);
+
+                return [
+                    'enccode' => $enc,
+                    'hpercode' => (string) $row->hpercode,
+                    'name' => trim($fullName, ' ,'),
+                    'ihomis_ward_code' => $room?->wardcode ? strtoupper(trim((string) $room->wardcode)) : null,
+                    'ihomis_ward_name' => $room?->wardname ? trim((string) $room->wardname) : null,
+                    'date_admitted' => !empty($row->admdate) ? date('Y-m-d', strtotime((string) $row->admdate)) : '',
+                    'is_philhealth' => array_key_exists($enc, $philHealthMap) ? $philHealthMap[$enc] : null,
+                    'has_mgh' => isset($mghSet[$enc]),
+                    'is_routed' => (bool) $tx,
+                    'routed_ward' => $tx?->room_ward,
+                    'overall_status' => $tx?->overall_status,
+                ];
+            })
+                ->sortBy([
+                    ['is_routed', 'asc'],
+                    ['has_mgh', 'desc'],
+                    ['name', 'asc'],
+                ])
+                ->values()
+                ->all();
+        } catch (\Throwable) {
+            return [];
+        }
     }
 
     /**
@@ -1130,8 +1309,19 @@ class ClearanceController extends Controller
             ->get()
             ->groupBy('enccode');
 
-        $wardTransactions->transform(function ($tx) use ($allLogs, $allPendingRemarks) {
+        $isAdmittedWard = DepartmentRoleResolver::isAdmittedWard($wardName);
+        $philHealthMap = [];
+        if ($isAdmittedWard && !empty($enccodes)) {
+            $philHealthMap = IctDemoService::isActive()
+                ? IctDemoService::demoPhilHealthMap($enccodes)
+                : self::fetchEncounterPhilHealthMap(DB::connection('ihomis'), $enccodes);
+        }
+
+        $wardTransactions->transform(function ($tx) use ($allLogs, $allPendingRemarks, $isAdmittedWard, $philHealthMap) {
             $logsForTx = $allLogs[$tx->enccode] ?? collect();
+            $tx->is_philhealth = $isAdmittedWard && array_key_exists($tx->enccode, $philHealthMap)
+                ? $philHealthMap[$tx->enccode]
+                : null;
             $tx->cleared_departments = $logsForTx->pluck('department')->toArray();
             $tx->cleared_remarks = $logsForTx
                 ->filter(fn ($log) => filled($log->remarks))
@@ -1167,6 +1357,10 @@ class ClearanceController extends Controller
     {
         if (!$search) {
             return ['patient' => null, 'clearances' => []];
+        }
+
+        if (IctDemoService::isActive()) {
+            return IctDemoService::lookupDemoPatientForRouting($search, $stationDepartment);
         }
 
         $ihomis = DB::connection('ihomis');
@@ -1243,7 +1437,8 @@ class ClearanceController extends Controller
             && strcasecmp(trim((string) $transaction->room_ward), trim($stationDepartment)) === 0;
 
         $wardInfo = self::fetchEncounterWardInfo($ihomis, (string) $encounter->enccode);
-        $admStatus = self::fetchEncounterAdmissionStatus($ihomis, (string) $encounter->enccode);
+        $admInfo = self::fetchEncounterAdmissionInfo($ihomis, (string) $encounter->enccode);
+        $admStatus = $admInfo['admstat'];
         $wardAccessError = $alreadyRoutedHere
             ? null
             : DepartmentRoleResolver::evaluateWardAccess(
@@ -1260,6 +1455,24 @@ class ClearanceController extends Controller
             || $stationDeptLower === 'er'
             || str_contains($stationDeptLower, 'emergency');
 
+        $isAdmittedStation = DepartmentRoleResolver::isAdmittedWard($stationDepartment);
+        $isPhilHealth = null;
+        if ($isAdmittedStation) {
+            $philHealthMap = self::fetchEncounterPhilHealthMap($ihomis, [(string) $encounter->enccode]);
+            $isPhilHealth = $philHealthMap[(string) $encounter->enccode] ?? null;
+        }
+
+        $defaultArrivalSource = $transaction && $transaction->arrival_datetime
+            ? $transaction->arrival_datetime
+            : ($isErStation ? ($encounter->encdate ?? null) : ($admInfo['admdate'] ?? ($encounter->encdate ?? null)));
+        $arrivalDatetime = '';
+        if (!empty($defaultArrivalSource)) {
+            $parsedArrivalTs = strtotime((string) $defaultArrivalSource);
+            if ($parsedArrivalTs !== false) {
+                $arrivalDatetime = date($isErStation ? 'Y-m-d\TH:i' : 'Y-m-d', $parsedArrivalTs);
+            }
+        }
+
         $patient = [
             'enccode' => $encounter->enccode,
             'hpercode' => $encounter->hpercode,
@@ -1268,6 +1481,7 @@ class ClearanceController extends Controller
             'adm_status' => $admStatus,
             'ihomis_ward_code' => $wardInfo['ward_code'],
             'ihomis_ward_name' => $wardInfo['ward_name'],
+            'is_philhealth' => $isPhilHealth,
             'can_route' => $wardAccessError === null,
             'ward_access_error' => $wardAccessError,
             'is_routed' => ($transaction && $transaction->overall_status !== 'Cancelled') ? true : false,
@@ -1284,9 +1498,7 @@ class ClearanceController extends Controller
             'is_oecb' => $transaction ? (bool) $transaction->is_oecb : null,
             'is_for_procedure' => $transaction ? (bool) $transaction->is_for_procedure : false,
             'procedure_type' => $transaction ? ($transaction->procedure_type ?? '') : '',
-            'arrival_datetime' => $transaction && $transaction->arrival_datetime
-                ? date($isErStation ? 'Y-m-d\TH:i' : 'Y-m-d', strtotime($transaction->arrival_datetime))
-                : '',
+            'arrival_datetime' => $arrivalDatetime,
             'disposition' => $transaction ? $transaction->disposition : '',
             'diagnosis' => $transaction ? ($transaction->diagnosis ?? '') : '',
             'requires_or' => (bool) ($transaction->requires_or ?? false),
@@ -1330,24 +1542,118 @@ class ClearanceController extends Controller
         }
     }
 
-    private static function fetchEncounterAdmissionStatus($ihomis, string $enccode): ?string
+    /**
+     * @return array{admstat: ?string, admdate: ?string}
+     */
+    private static function fetchEncounterAdmissionInfo($ihomis, string $enccode): array
     {
         try {
             $adm = $ihomis->table('hadmlog')
                 ->where('enccode', $enccode)
-                ->select('admstat')
+                ->select(['admstat', 'admdate'])
                 ->first();
 
-            return $adm && $adm->admstat !== null
-                ? strtoupper(trim((string) $adm->admstat))
-                : null;
+            return [
+                'admstat' => ($adm && $adm->admstat !== null)
+                    ? strtoupper(trim((string) $adm->admstat))
+                    : null,
+                'admdate' => ($adm && !empty($adm->admdate))
+                    ? (string) $adm->admdate
+                    : null,
+            ];
         } catch (\Throwable) {
-            return null;
+            try {
+                $adm = $ihomis->table('hadmlog')
+                    ->where('enccode', $enccode)
+                    ->select('admstat')
+                    ->first();
+
+                return [
+                    'admstat' => ($adm && $adm->admstat !== null)
+                        ? strtoupper(trim((string) $adm->admstat))
+                        : null,
+                    'admdate' => null,
+                ];
+            } catch (\Throwable) {
+                return [
+                    'admstat' => null,
+                    'admdate' => null,
+                ];
+            }
         }
+    }
+
+    private static function fetchEncounterAdmissionStatus($ihomis, string $enccode): ?string
+    {
+        return self::fetchEncounterAdmissionInfo($ihomis, $enccode)['admstat'];
+    }
+
+    /**
+     * Resolve PhilHealth membership per encounter from iHOMIS henctr.phicclaim or hpatcon.
+     *
+     * @param  array<int, string>  $enccodes
+     * @return array<string, bool>
+     */
+    private static function fetchEncounterPhilHealthMap($ihomis, array $enccodes): array
+    {
+        $cleanCodes = array_values(array_unique(array_filter(array_map(
+            fn ($code) => trim((string) $code),
+            $enccodes
+        ))));
+
+        if (empty($cleanCodes)) {
+            return [];
+        }
+
+        $henctrRows = null;
+        try {
+            $henctrRows = $ihomis->table('henctr')
+                ->whereIn('enccode', $cleanCodes)
+                ->select(['enccode', 'phicclaim'])
+                ->get();
+        } catch (\Throwable) {
+            $henctrRows = null;
+        }
+
+        $hpatconSet = null;
+        try {
+            $hpatconCodes = $ihomis->table('hpatcon')
+                ->whereIn('enccode', $cleanCodes)
+                ->pluck('enccode')
+                ->all();
+            $hpatconSet = array_fill_keys(array_map('strval', $hpatconCodes), true);
+        } catch (\Throwable) {
+            $hpatconSet = null;
+        }
+
+        if ($henctrRows === null && $hpatconSet === null) {
+            return [];
+        }
+
+        $map = [];
+        if ($henctrRows !== null) {
+            foreach ($henctrRows as $row) {
+                $enc = (string) $row->enccode;
+                $map[$enc] = strtoupper(trim((string) ($row->phicclaim ?? ''))) === 'Y'
+                    || isset($hpatconSet[$enc]);
+            }
+        }
+
+        if ($hpatconSet !== null) {
+            foreach (array_keys($hpatconSet) as $enc) {
+                $map[$enc] = true;
+            }
+        }
+
+        return $map;
     }
 
     private static function validateEncounterWardAccess(string $enccode, string $targetWard): ?string
     {
+        if (IctDemoService::isActive()) {
+            return IctDemoService::validateDemoEncounterWardAccess($enccode, $targetWard);
+        }
+
         try {
             $ihomis = DB::connection('ihomis');
             $encRow = $ihomis->table('henctr')

@@ -63,7 +63,7 @@ class AdditionalClearanceRoutingTest extends TestCase
         ], $outpatientWithToggles);
 
         $nicuWard = BillingController::getRequiredDepartmentsForWard('NICU', true, true, true);
-        $this->assertNotContains('NICU', $nicuWard);
+        $this->assertContains('NICU', $nicuWard);
         $this->assertContains('OR', $nicuWard);
         $this->assertContains('HDU', $nicuWard);
 
@@ -310,9 +310,10 @@ class AdditionalClearanceRoutingTest extends TestCase
             ->get('/')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
-                ->component('Dashboard/CostCenter')
-                ->has('pendingPatients', 1)
-                ->where('pendingPatients.0.enccode', 'ENC-MED-HDU-01')
+                ->component('Dashboard/Ward')
+                ->where('routingTargetWard', 'Outpatient')
+                ->has('incomingClearancePending', 1)
+                ->where('incomingClearancePending.0.enccode', 'ENC-MED-HDU-01')
             );
 
         // Clear all standard ward stations (still waiting on HDU)
@@ -337,10 +338,10 @@ class AdditionalClearanceRoutingTest extends TestCase
             ->get('/')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
-                ->component('Dashboard/CostCenter')
-                ->has('pendingPatients', 0)
-                ->has('historyPatients', 1)
-                ->where('historyPatients.0.enccode', 'ENC-MED-HDU-01')
+                ->component('Dashboard/Ward')
+                ->has('incomingClearancePending', 0)
+                ->has('incomingClearanceHistory', 1)
+                ->where('incomingClearanceHistory.0.enccode', 'ENC-MED-HDU-01')
             );
     }
 

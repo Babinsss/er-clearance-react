@@ -83,6 +83,16 @@ class DepartmentRoleResolver
             || str_contains($ward, 'hdu');
     }
 
+    public static function isIcu(?string $department): bool
+    {
+        $clean = trim((string) $department);
+        if ($clean === '' || self::isNicu($clean)) {
+            return false;
+        }
+
+        return strtoupper($clean) === 'ICU' || str_contains(strtolower($clean), 'intensive care');
+    }
+
     public static function isNicu(?string $department): bool
     {
         $clean = trim((string) $department);
@@ -90,10 +100,32 @@ class DepartmentRoleResolver
         return strtoupper($clean) === 'NICU' || str_contains(strtolower($clean), 'neonatal');
     }
 
+    public static function isHdu(?string $department): bool
+    {
+        $clean = trim((string) $department);
+        if ($clean === '') {
+            return false;
+        }
+
+        $upper = strtoupper($clean);
+
+        return $upper === 'HDU'
+            || $upper === 'CKD'
+            || str_contains($upper, 'DIALYSIS');
+    }
+
     public static function isCostCenter(string $deptName, bool $includeCanonical = false): bool
     {
         if ($deptName === '') {
             return false;
+        }
+
+        if (self::isIcu($deptName)) {
+            return false;
+        }
+
+        if (self::isNicu($deptName)) {
+            return $includeCanonical;
         }
 
         $deptRecord = Department::where('name', $deptName)->first();
@@ -220,7 +252,7 @@ class DepartmentRoleResolver
                 }
 
                 $deptRecord = Department::where('name', trim($targetWard))->first();
-                if (empty($allowedCodes) && $deptRecord && $deptRecord->category === 'Ward') {
+                if (empty($allowedCodes) && $deptRecord && $deptRecord->category === 'Ward' && !self::isIcu($targetWard) && !self::isNicu($targetWard)) {
                     return "{$targetWard} has no iHOMIS ward assigned.";
                 }
 

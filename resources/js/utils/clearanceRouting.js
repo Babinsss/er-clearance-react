@@ -80,7 +80,7 @@ export function getRequiredDepartments(wardStr, requiresOr = false, requiresNicu
             depts.push('OR');
         }
 
-        if (requiresNicu && !isNicuWard && !depts.includes('NICU')) {
+        if ((isNicuWard || requiresNicu) && !depts.includes('NICU')) {
             depts.push('NICU');
         }
 

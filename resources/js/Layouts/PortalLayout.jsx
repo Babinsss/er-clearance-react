@@ -1,11 +1,33 @@
+import { useState } from 'react';
 import StaffChatWidget from '@/Components/StaffChatWidget';
-import { Link, usePage } from '@inertiajs/react';
+import { Link, router, usePage } from '@inertiajs/react';
 
 export default function PortalLayout({ children }) {
     const { props, url } = usePage();
-    const { auth } = props;
+    const { auth, ictDemo } = props;
+    const isDemoActive = Boolean(ictDemo?.active);
+    const [isDemoActionRunning, setIsDemoActionRunning] = useState(false);
     const isSupervisorPage = url.startsWith('/supervisor');
-    const isDashboardPage = url === '/dashboard' || url === '/';
+    const isDemoRoutePage = url.startsWith('/admin/demo/route-patient');
+    const isDashboardPage = (url === '/dashboard' || url === '/' || url === '/admin') && !isDemoRoutePage;
+
+    const handleResetDemo = () => {
+        if (isDemoActionRunning) return;
+        setIsDemoActionRunning(true);
+        router.post('/admin/demo/reset', {}, {
+            preserveScroll: true,
+            onFinish: () => setIsDemoActionRunning(false),
+        });
+    };
+
+    const handleExitDemo = () => {
+        if (isDemoActionRunning) return;
+        setIsDemoActionRunning(true);
+        router.post('/admin/demo/disable', {}, {
+            preserveScroll: true,
+            onFinish: () => setIsDemoActionRunning(false),
+        });
+    };
 
     return (
         <div className="min-h-screen bg-slate-50 font-sans flex flex-col">
@@ -66,6 +88,18 @@ export default function PortalLayout({ children }) {
                         Dashboard
                     </Link>
 
+                    {auth?.user?.department === 'ICT / Admin' && isDemoActive && (
+                        <Link
+                            href="/admin/demo/route-patient"
+                            aria-current={isDemoRoutePage ? 'page' : undefined}
+                            className={`text-sm font-bold transition-colors rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0f172a] ${
+                                isDemoRoutePage ? 'text-amber-300' : 'text-amber-200/90 hover:text-amber-300'
+                            }`}
+                        >
+                            Route Patient (Demo)
+                        </Link>
+                    )}
+
                     {auth?.user?.department === 'ICT / Admin' && (
                         <Link
                             href="/supervisor"
@@ -100,12 +134,47 @@ export default function PortalLayout({ children }) {
                 </div>
             </nav>
 
+            {isDemoActive && (
+                <div
+                    role="region"
+                    aria-label="ICT Demo Mode notice"
+                    className="bg-amber-400 text-slate-950 border-b border-amber-500 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-sm z-10"
+                >
+                    <div className="flex flex-wrap items-center gap-2.5 text-xs sm:text-sm">
+                        <span className="bg-slate-950 text-amber-300 text-[11px] font-black uppercase tracking-wider px-2.5 py-1 rounded">
+                            Demo Mode Active
+                        </span>
+                        <span className="font-semibold">
+                            Isolated sandbox only. Changes never touch live hospital records, queues, iHOMIS, or /tv-queue.
+                        </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <button
+                            type="button"
+                            disabled={isDemoActionRunning}
+                            onClick={handleResetDemo}
+                            className="bg-amber-100 hover:bg-white text-slate-950 border border-amber-600/40 rounded px-3 py-1 text-xs font-bold transition-colors disabled:opacity-50"
+                        >
+                            Reset Demo Data
+                        </button>
+                        <button
+                            type="button"
+                            disabled={isDemoActionRunning}
+                            onClick={handleExitDemo}
+                            className="bg-slate-950 hover:bg-slate-800 text-white rounded px-3 py-1 text-xs font-bold transition-colors disabled:opacity-50"
+                        >
+                            Exit Demo Mode
+                        </button>
+                    </div>
+                </div>
+            )}
+
             {/* Page Content */}
             <main className="flex-1 flex overflow-hidden">
                 {children}
             </main>
 
-            <StaffChatWidget currentUser={auth?.user} />
+            {!isDemoActive && <StaffChatWidget currentUser={auth?.user} />}
         </div>
     );
 }
