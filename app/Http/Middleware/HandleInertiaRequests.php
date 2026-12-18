@@ -2,8 +2,10 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\SystemAnnouncement;
 use App\Services\IctDemoService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 use Inertia\Middleware;
 
 class HandleInertiaRequests extends Middleware
@@ -40,6 +42,34 @@ class HandleInertiaRequests extends Middleware
                 'active' => IctDemoService::isEnabled($request),
                 'version' => (int) $request->session()->get(IctDemoService::SESSION_VERSION_KEY, 0),
             ],
+            'systemAnnouncement' => function () use ($request) {
+                if (!$request->user()) {
+                    return null;
+                }
+                try {
+                    if (!Schema::hasTable('system_announcements')) {
+                        return null;
+                    }
+                    $banner = SystemAnnouncement::where('is_active', true)
+                        ->orderByDesc('id')
+                        ->first();
+                    if (!$banner) {
+                        return null;
+                    }
+                    if ($banner->expires_at && $banner->expires_at->isPast()) {
+                        return null;
+                    }
+                    return [
+                        'id' => $banner->id,
+                        'title' => $banner->title,
+                        'message' => $banner->message,
+                        'tone' => $banner->tone,
+                        'updated_at' => $banner->updated_at?->toIso8601String(),
+                    ];
+                } catch (\Throwable) {
+                    return null;
+                }
+            },
         ];
     }
 }

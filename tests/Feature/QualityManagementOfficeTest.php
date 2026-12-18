@@ -49,17 +49,33 @@ class QualityManagementOfficeTest extends TestCase
             ->get('/')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
-                ->component('Dashboard/Billing')
+                ->component('Dashboard/QualityManagement')
                 ->where('isQmoUser', true)
-                ->where('canGenerateReports', true)
-                ->where('canViewMayGoHome', true)
-                ->where('canClearCacOffHours', false)
-                ->where('isBillingHead', false)
-                ->has('costCenterStats')
-                ->has('clearedPatients', 0)
-                ->has('archivedPatients', 0)
-                ->where('totalArchivedCount', 0)
+                ->has('overview.kpis')
+                ->has('overview.stageTiming', 3)
+                ->has('overview.costCenterScorecards')
+                ->has('varianceOptions.categories')
             );
+
+        $this->actingAs($qmoUser)
+            ->get('/qmo')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Dashboard/QualityManagement')
+                ->where('isQmoUser', true)
+            );
+
+        $wardUser = User::factory()->create([
+            'name' => 'Ward Nurse',
+            'department' => 'OB Ward',
+        ]);
+        $this->actingAs($wardUser)->get('/qmo')->assertForbidden();
+        $this->actingAs($wardUser)->getJson('/qmo/analytics')->assertForbidden();
+        $this->actingAs($wardUser)->postJson('/qmo/variances', [
+            'category' => 'SLA Breach',
+            'severity' => 'Medium',
+            'summary' => 'Unauthorized test',
+        ])->assertForbidden();
 
         // Strictly read-only: archive, clearance sign-off, and CAC off-hours clear are forbidden
         $this->actingAs($qmoUser)
@@ -300,5 +316,140 @@ class QualityManagementOfficeTest extends TestCase
 
         $this->assertCount(1, $nonPhRes->json('records'));
         $this->assertSame('Non-PhilHealth', $nonPhRes->json('records.0.philhealth_label'));
+    }
+
+    public function test_qmo_analytics_audit_feed_archives_and_capa_variances_workflow(): void
+    {
+        $qmoUser = User::factory()->create([
+            'name' => 'QMO Lead',
+            'department' => 'Quality Management Office',
+        ]);
+        $adminUser = User::factory()->create([
+            'name' => 'ICT Admin',
+            'department' => 'ICT / Admin',
+        ]);
+        $pharmaUser = User::factory()->create([
+            'name' => 'Pharma Staff',
+            'department' => 'Pharmacy',
+        ]);
+
+        Carbon::setTestNow(Carbon::create(2026, 12, 10, 9, 0, 0, 'Asia/Manila'));
+
+        $archivedTx = ClearanceTransaction::create([
+            'enccode' => 'ENC-QMO-ARC-1',
+            'hospital_number' => '000000910001',
+            'patient_name' => 'REYES, MARIO',
+            'room_ward' => 'Emergency Room',
+            'disposition' => 'Improved',
+            'overall_status' => 'Archived',
+            'cleared_at' => Carbon::create(2026, 12, 10, 9, 20, 0, 'Asia/Manila'),
+            'billing_received_at' => Carbon::create(2026, 12, 10, 9, 35, 0, 'Asia/Manila'),
+            'billing_received_by' => 'Billing Clerk',
+        ]);
+
+        ClearanceLog::create([
+            'enccode' => $archivedTx->enccode,
+            'department' => 'Pharmacy',
+            'user_id' => $pharmaUser->id,
+            'remarks' => 'Waiting pharmacy return meds',
+            'created_at' => Carbon::create(2026, 12, 10, 9, 12, 0, 'Asia/Manila'),
+        ]);
+
+        // Admin override log
+        ClearanceLog::create([
+            'enccode' => $archivedTx->enccode,
+            'department' => 'Laboratory',
+            'user_id' => $adminUser->id,
+            'created_at' => Carbon::create(2026, 12, 10, 9, 18, 0, 'Asia/Manila'),
+        ]);
+
+        // Stalled active transaction (4 hours old)
+        Carbon::setTestNow(Carbon::create(2026, 12, 10, 5, 0, 0, 'Asia/Manila'));
+        ClearanceTransaction::create([
+            'enccode' => 'ENC-QMO-STALL-1',
+            'hospital_number' => '000000910002',
+            'patient_name' => 'LIM, CARLA',
+            'room_ward' => 'Surgical Ward',
+            'disposition' => 'Improved',
+            'overall_status' => 'Routing in Progress',
+        ]);
+
+        Carbon::setTestNow(Carbon::create(2026, 12, 10, 10, 0, 0, 'Asia/Manila'));
+
+        // Analytics & Scorecards
+        $analyticsRes = $this->actingAs($qmoUser)
+            ->getJson('/qmo/analytics?days=30&sla_target=30&e2e_sla=60')
+            ->assertOk();
+
+        $analyticsRes->assertJsonPath('kpis.total_routed', 2)
+            ->assertJsonPath('kpis.archived_count', 1)
+            ->assertJsonPath('kpis.stalled_over_2h', 1);
+
+        $this->assertGreaterThan(0, $analyticsRes->json('rootCauseAnalysis.total_remarks'));
+
+        $scorecardCsv = $this->actingAs($qmoUser)
+            ->get('/qmo/scorecards/csv?days=30&sla_target=30')
+            ->assertOk();
+        $this->assertStringContainsString('Cost Center', $scorecardCsv->streamedContent());
+
+        // Audit Trail Feed
+        $auditRes = $this->actingAs($qmoUser)
+            ->getJson('/qmo/audit-feed?stalled_hours=2')
+            ->assertOk();
+
+        $eventTypes = collect($auditRes->json('events'))->pluck('event_type')->all();
+        $this->assertContains('stalled', $eventTypes);
+        $this->assertContains('admin_override', $eventTypes);
+
+        // Read-only Archives & Random Sample
+        $archiveRes = $this->actingAs($qmoUser)
+            ->getJson('/qmo/archives?status=Archived&random_sample=1&sample_size=10')
+            ->assertOk();
+
+        $archiveRes->assertJsonPath('is_random_sample', true)
+            ->assertJsonPath('records.0.enccode', 'ENC-QMO-ARC-1');
+
+        // CAPA Variance CRUD
+        $createRes = $this->actingAs($qmoUser)
+            ->postJson('/qmo/variances', [
+                'enccode' => 'ENC-QMO-STALL-1',
+                'hospital_number' => '000000910002',
+                'patient_name' => 'LIM, CARLA',
+                'room_ward' => 'Surgical Ward',
+                'department' => 'Pharmacy',
+                'category' => 'SLA Breach',
+                'severity' => 'High',
+                'summary' => 'Stalled clearance beyond 2-hour SLA',
+                'root_cause' => 'Unposted ward return',
+                'corrective_action' => 'Coordinate shift endorsement checklist',
+                'assigned_to' => 'Chief Pharmacist',
+            ])
+            ->assertCreated();
+
+        $varianceId = $createRes->json('variance.id');
+        $this->assertStringStartsWith('QMO-VAR-', $createRes->json('variance.reference_code'));
+        $this->assertSame('Open', $createRes->json('variance.status'));
+
+        $this->actingAs($qmoUser)
+            ->patchJson("/qmo/variances/{$varianceId}", [
+                'status' => 'Resolved',
+                'resolution_notes' => 'Endorsement protocol updated.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('variance.status', 'Resolved')
+            ->assertJsonPath('variance.resolved_by_name', 'QMO Lead');
+
+        $capaCsv = $this->actingAs($qmoUser)
+            ->get('/qmo/variances/csv')
+            ->assertOk();
+        $this->assertStringContainsString('Stalled clearance beyond 2-hour SLA', $capaCsv->streamedContent());
+
+        $this->actingAs($qmoUser)
+            ->deleteJson("/qmo/variances/{$varianceId}")
+            ->assertOk()
+            ->assertJsonPath('deleted', true);
+
+        // Clinical transaction stays untouched
+        $this->assertSame('Archived', $archivedTx->fresh()->overall_status);
     }
 }

@@ -84,7 +84,8 @@ class IctDemoService
 
         $needsMigrate = $needsCreate
             || ! Schema::connection(self::CONNECTION_NAME)->hasTable('clearance_transactions')
-            || ! Schema::connection(self::CONNECTION_NAME)->hasTable('discharge_slips');
+            || ! Schema::connection(self::CONNECTION_NAME)->hasTable('discharge_slips')
+            || ! Schema::connection(self::CONNECTION_NAME)->hasTable('ict_audit_logs');
 
         if ($needsMigrate) {
             self::runWithDemoConnection($user, function () use ($user) {
@@ -160,6 +161,8 @@ class IctDemoService
             ['wardcode' => 'PDW', 'wardname' => 'PEDIA WARD [DEMO]', 'wardstat' => 'A'],
             ['wardcode' => 'MEDML', 'wardname' => 'MALE MEDICAL WARD [DEMO]', 'wardstat' => 'A'],
             ['wardcode' => 'MEDFM', 'wardname' => 'FEMALE MEDICAL WARD [DEMO]', 'wardstat' => 'A'],
+            ['wardcode' => 'MISOM', 'wardname' => 'MEDICAL ISOLATION (MALE) [DEMO]', 'wardstat' => 'A'],
+            ['wardcode' => 'MISOF', 'wardname' => 'MEDICAL ISOLATION (FEMALE) [DEMO]', 'wardstat' => 'A'],
             ['wardcode' => 'ICU', 'wardname' => 'INTENSIVE CARE UNIT [DEMO]', 'wardstat' => 'A'],
             ['wardcode' => 'NICU', 'wardname' => 'NEONATAL ICU [DEMO]', 'wardstat' => 'A'],
             ['wardcode' => 'OPD', 'wardname' => 'OUTPATIENT DEPARTMENT [DEMO]', 'wardstat' => 'A'],
@@ -713,8 +716,8 @@ class IctDemoService
             ['name' => 'Ortho Ward', 'category' => 'Ward', 'ihomis_ward_codes' => ['ORW']],
             ['name' => 'OB Ward', 'category' => 'Ward', 'ihomis_ward_codes' => ['OBGYN']],
             ['name' => 'Pedia Ward', 'category' => 'Ward', 'ihomis_ward_codes' => ['PDW']],
-            ['name' => 'Male Medical Ward', 'category' => 'Ward', 'ihomis_ward_codes' => ['MEDML']],
-            ['name' => 'Female Medical Ward', 'category' => 'Ward', 'ihomis_ward_codes' => ['MEDFM']],
+            ['name' => 'Male Medical Ward', 'category' => 'Ward', 'ihomis_ward_codes' => ['MEDML', 'MISOM', 'MISOF']],
+            ['name' => 'Female Medical Ward', 'category' => 'Ward', 'ihomis_ward_codes' => ['MEDFM', 'MISOM', 'MISOF']],
             ['name' => 'ICU', 'category' => 'Ward', 'ihomis_ward_codes' => ['ICU']],
             ['name' => 'NICU', 'category' => 'Ward', 'ihomis_ward_codes' => ['NICU']],
             ['name' => 'Outpatient', 'category' => 'Ward', 'ihomis_ward_codes' => ['OPD']],

@@ -14,8 +14,8 @@ class DepartmentRoleResolver
         'ortho ward' => ['ORW'],
         'ob ward' => ['OBGYN'],
         'pedia ward' => ['PDW'],
-        'male medical ward' => ['MEDML'],
-        'female medical ward' => ['MEDFM'],
+        'male medical ward' => ['MEDML', 'MISOM', 'MISOF'],
+        'female medical ward' => ['MEDFM', 'MISOM', 'MISOF'],
         'veterans ward' => ['VTWRD'],
         'pay ward' => ['PAY', 'WRDEX', 'MISOM', 'MISOF', 'PRIV', 'INF', 'PWRD'],
     ];

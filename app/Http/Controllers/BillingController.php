@@ -162,12 +162,12 @@ class BillingController extends Controller
     }
 
     /**
-     * Render the Billing Dashboard with live routing monitor, turnaround analytics,
-     * cleared queue, and archives.
+     * Build live active routed queue along with department schedules.
+     *
+     * @return array{routed: \Illuminate\Support\Collection, deptSchedules: array, operatingHours: DepartmentOperatingHours}
      */
-    public function index(Request $request)
+    public static function buildLiveRoutedQueue(): array
     {
-        // 1. Fetch pending routing transactions and recalculate status without duplicate queries
         $pendingTx = ClearanceTransaction::where('overall_status', 'Routing in Progress')
             ->orderBy('created_at', 'desc')
             ->get();
@@ -325,6 +325,26 @@ class BillingController extends Controller
                 'progress_percent' => count($reqDepts) > 0 ? round(($clearedCount / count($reqDepts)) * 100) : 0,
             ];
         });
+
+        return [
+            'routed' => $formattedRouted,
+            'deptSchedules' => $deptSchedules,
+            'operatingHours' => $operatingHours,
+            'now' => $now,
+        ];
+    }
+
+    /**
+     * Render the Billing Dashboard with live routing monitor, turnaround analytics,
+     * cleared queue, and archives.
+     */
+    public function index(Request $request)
+    {
+        $queueData = self::buildLiveRoutedQueue();
+        $formattedRouted = $queueData['routed'];
+        $deptSchedules = $queueData['deptSchedules'];
+        $operatingHours = $queueData['operatingHours'];
+        $now = $queueData['now'];
 
         // 3. Compute cost center turnaround stats over last 30 days
         $rawStats = app(TurnaroundAnalyticsService::class)->aggregateCostCenters(

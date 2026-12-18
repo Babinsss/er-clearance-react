@@ -24,10 +24,11 @@ class DashboardPortalController extends Controller
             return redirect()->route('supervisor.index');
         }
 
-        if (
-            DepartmentRoleResolver::isBillingDepartment($user->department)
-            || BillingController::isQualityManagement($user)
-        ) {
+        if (BillingController::isQualityManagement($user)) {
+            return app(QualityManagementController::class)->index($request);
+        }
+
+        if (DepartmentRoleResolver::isBillingDepartment($user->department)) {
             return app(BillingController::class)->index($request);
         }
 

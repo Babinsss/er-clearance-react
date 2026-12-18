@@ -8,6 +8,7 @@ use App\Http\Controllers\CreditPromissoryController;
 use App\Http\Controllers\DashboardPortalController;
 use App\Http\Controllers\DischargeSlipController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\QualityManagementController;
 use App\Http\Controllers\SupervisorController;
 use Illuminate\Support\Facades\Route;
 
@@ -30,7 +31,16 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('/admin/analytics', [AdminController::class, 'getAnalytics'])->name('admin.analytics');
         Route::post('/admin/users', [AdminController::class, 'storeUser'])->name('admin.users.store');
         Route::put('/admin/users/{id}', [AdminController::class, 'updateUser'])->name('admin.users.update');
+        Route::post('/admin/users/{id}/toggle-active', [AdminController::class, 'toggleUserActive'])->name('admin.users.toggle-active');
+        Route::post('/admin/users/{id}/revoke-session', [AdminController::class, 'revokeUserSession'])->name('admin.users.revoke-session');
         Route::delete('/admin/users/{id}', [AdminController::class, 'deleteUser'])->name('admin.users.destroy');
+
+        Route::get('/admin/system-health', [AdminController::class, 'systemHealth'])->name('admin.system-health');
+        Route::get('/admin/error-logs', [AdminController::class, 'errorLogs'])->name('admin.error-logs');
+        Route::get('/admin/audit-logs', [AdminController::class, 'auditLogs'])->name('admin.audit-logs');
+        Route::post('/admin/announcement', [AdminController::class, 'updateAnnouncement'])->name('admin.announcement.update');
+        Route::post('/admin/diagnostics/ping', [AdminController::class, 'diagnosticsPing'])->name('admin.diagnostics.ping');
+        Route::get('/admin/backup/download', [AdminController::class, 'downloadBackup'])->name('admin.backup.download');
         
         Route::post('/admin/departments', [AdminController::class, 'storeDepartment'])->name('admin.departments.store');
         Route::put('/admin/departments/{id}', [AdminController::class, 'updateDepartment'])->name('admin.departments.update');
@@ -63,6 +73,18 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::delete('/discharge-slips/{dischargeSlip}', [DischargeSlipController::class, 'destroy'])->name('discharge-slips.destroy');
         Route::get('/discharge-slips/{dischargeSlip}/print', [DischargeSlipController::class, 'print'])->name('discharge-slips.print');
     });
+
+    // --- QUALITY MANAGEMENT OFFICE (QMO) ROUTES ---
+    Route::get('/qmo', [QualityManagementController::class, 'index'])->name('qmo.index');
+    Route::get('/qmo/analytics', [QualityManagementController::class, 'analytics'])->name('qmo.analytics');
+    Route::get('/qmo/scorecards/csv', [QualityManagementController::class, 'scorecardsCsv'])->name('qmo.scorecards.csv');
+    Route::get('/qmo/audit-feed', [QualityManagementController::class, 'auditFeed'])->name('qmo.audit-feed');
+    Route::get('/qmo/archives', [QualityManagementController::class, 'archives'])->name('qmo.archives');
+    Route::get('/qmo/variances', [QualityManagementController::class, 'variancesIndex'])->name('qmo.variances.index');
+    Route::post('/qmo/variances', [QualityManagementController::class, 'storeVariance'])->name('qmo.variances.store');
+    Route::patch('/qmo/variances/{variance}', [QualityManagementController::class, 'updateVariance'])->name('qmo.variances.update');
+    Route::delete('/qmo/variances/{variance}', [QualityManagementController::class, 'destroyVariance'])->name('qmo.variances.destroy');
+    Route::get('/qmo/variances/csv', [QualityManagementController::class, 'variancesCsv'])->name('qmo.variances.csv');
 
     // --- BILLING ROUTES ---
     Route::get('/billing', [BillingController::class, 'index'])->name('billing.index');

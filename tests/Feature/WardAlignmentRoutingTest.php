@@ -851,4 +851,118 @@ class WardAlignmentRoutingTest extends TestCase
                 ->where('isPhilHealth', null)
             );
     }
+
+    public function test_both_male_and_female_medical_wards_can_route_both_male_and_female_medical_isolation(): void
+    {
+        Department::updateOrCreate(
+            ['name' => 'Male Medical Ward'],
+            ['category' => 'Ward', 'ihomis_ward_codes' => ['MEDML', 'MISOM', 'MISOF']]
+        );
+        Department::updateOrCreate(
+            ['name' => 'Female Medical Ward'],
+            ['category' => 'Ward', 'ihomis_ward_codes' => ['MEDFM', 'MISOM', 'MISOF']]
+        );
+
+        $db = DB::connection('ihomis');
+        $db->table('hward')->insert([
+            ['wardcode' => 'MEDML', 'wardname' => 'MEDICAL WARD (MALE)', 'wardstat' => 'A'],
+            ['wardcode' => 'MEDFM', 'wardname' => 'MEDICAL WARD (FEMALE)', 'wardstat' => 'A'],
+            ['wardcode' => 'MISOF', 'wardname' => 'MEDICAL ISOLATION (FEMALE)', 'wardstat' => 'A'],
+        ]);
+
+        $db->table('hperson')->insert([
+            ['hpercode' => '000008001', 'patlast' => 'CRUZ', 'patfirst' => 'JUAN'],
+            ['hpercode' => '000008002', 'patlast' => 'REYES', 'patfirst' => 'MARIA'],
+            ['hpercode' => '000008003', 'patlast' => 'SANTOS', 'patfirst' => 'PEDRO'],
+            ['hpercode' => '000008004', 'patlast' => 'DIAZ', 'patfirst' => 'ELENA'],
+        ]);
+        $db->table('henctr')->insert([
+            ['enccode' => 'ENC-MED-M', 'hpercode' => '000008001', 'encdate' => '2026-12-10 08:00:00', 'toecode' => 'ADM'],
+            ['enccode' => 'ENC-MED-F', 'hpercode' => '000008002', 'encdate' => '2026-12-10 08:05:00', 'toecode' => 'ADM'],
+            ['enccode' => 'ENC-ISO-M', 'hpercode' => '000008003', 'encdate' => '2026-12-10 08:10:00', 'toecode' => 'ADM'],
+            ['enccode' => 'ENC-ISO-F', 'hpercode' => '000008004', 'encdate' => '2026-12-10 08:15:00', 'toecode' => 'ADM'],
+        ]);
+        $db->table('hadmlog')->insert([
+            ['enccode' => 'ENC-MED-M', 'hpercode' => '000008001', 'admdate' => '2026-12-10 08:00:00', 'admstat' => 'A'],
+            ['enccode' => 'ENC-MED-F', 'hpercode' => '000008002', 'admdate' => '2026-12-10 08:05:00', 'admstat' => 'A'],
+            ['enccode' => 'ENC-ISO-M', 'hpercode' => '000008003', 'admdate' => '2026-12-10 08:10:00', 'admstat' => 'A'],
+            ['enccode' => 'ENC-ISO-F', 'hpercode' => '000008004', 'admdate' => '2026-12-10 08:15:00', 'admstat' => 'A'],
+        ]);
+        $db->table('hpatroom')->insert([
+            ['enccode' => 'ENC-MED-M', 'wardcode' => 'MEDML', 'patrmstat' => 'A', 'hprdate' => '2026-12-10'],
+            ['enccode' => 'ENC-MED-F', 'wardcode' => 'MEDFM', 'patrmstat' => 'A', 'hprdate' => '2026-12-10'],
+            ['enccode' => 'ENC-ISO-M', 'wardcode' => 'MISOM', 'patrmstat' => 'A', 'hprdate' => '2026-12-10'],
+            ['enccode' => 'ENC-ISO-F', 'wardcode' => 'MISOF', 'patrmstat' => 'A', 'hprdate' => '2026-12-10'],
+        ]);
+
+        $maleWardUser = User::factory()->create(['department' => 'Male Medical Ward']);
+        $femaleWardUser = User::factory()->create(['department' => 'Female Medical Ward']);
+
+        // Male Medical Ward can look up and route MISOM and MISOF, and is blocked from MEDFM
+        foreach (['000008003', '000008004'] as $hpercode) {
+            $this->actingAs($maleWardUser)
+                ->get("/?search={$hpercode}")
+                ->assertOk()
+                ->assertInertia(fn (Assert $page) => $page
+                    ->where('patient.can_route', true)
+                    ->where('patient.ward_access_error', null)
+                );
+        }
+
+        $this->actingAs($maleWardUser)
+            ->post('/transactions', [
+                'enccode' => 'ENC-ISO-F',
+                'hospital_number' => '000008004',
+                'patient_name' => 'DIAZ, ELENA',
+                'disposition' => 'Improved',
+            ])
+            ->assertRedirect();
+
+        $this->actingAs($maleWardUser)
+            ->post('/transactions', [
+                'enccode' => 'ENC-MED-F',
+                'hospital_number' => '000008002',
+                'patient_name' => 'REYES, MARIA',
+                'disposition' => 'Improved',
+            ])
+            ->assertSessionHasErrors('enccode');
+
+        // Female Medical Ward can look up and route MISOM and MISOF, and is blocked from MEDML
+        foreach (['000008003', '000008004'] as $hpercode) {
+            $this->actingAs($femaleWardUser)
+                ->get("/?search={$hpercode}")
+                ->assertOk()
+                ->assertInertia(fn (Assert $page) => $page
+                    ->where('patient.can_route', true)
+                    ->where('patient.ward_access_error', null)
+                );
+        }
+
+        $this->actingAs($femaleWardUser)
+            ->post('/transactions', [
+                'enccode' => 'ENC-ISO-M',
+                'hospital_number' => '000008003',
+                'patient_name' => 'SANTOS, PEDRO',
+                'disposition' => 'Improved',
+            ])
+            ->assertRedirect();
+
+        $this->actingAs($femaleWardUser)
+            ->post('/transactions', [
+                'enccode' => 'ENC-MED-M',
+                'hospital_number' => '000008001',
+                'patient_name' => 'CRUZ, JUAN',
+                'disposition' => 'Improved',
+            ])
+            ->assertSessionHasErrors('enccode');
+
+        $this->assertDatabaseHas('clearance_transactions', [
+            'enccode' => 'ENC-ISO-F',
+            'room_ward' => 'Male Medical Ward',
+        ]);
+        $this->assertDatabaseHas('clearance_transactions', [
+            'enccode' => 'ENC-ISO-M',
+            'room_ward' => 'Female Medical Ward',
+        ]);
+    }
 }

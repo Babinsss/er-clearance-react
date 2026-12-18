@@ -4,12 +4,20 @@ import { Link, router, usePage } from '@inertiajs/react';
 
 export default function PortalLayout({ children }) {
     const { props, url } = usePage();
-    const { auth, ictDemo } = props;
+    const { auth, ictDemo, systemAnnouncement } = props;
     const isDemoActive = Boolean(ictDemo?.active);
+    const [dismissedAnnouncementKey, setDismissedAnnouncementKey] = useState(null);
+    const announcementKey = systemAnnouncement
+        ? `${systemAnnouncement.id}-${systemAnnouncement.updated_at || ''}`
+        : null;
+    const showAnnouncement = Boolean(
+        systemAnnouncement?.is_active || (systemAnnouncement?.title || systemAnnouncement?.message)
+    ) && dismissedAnnouncementKey !== announcementKey;
     const [isDemoActionRunning, setIsDemoActionRunning] = useState(false);
     const isSupervisorPage = url.startsWith('/supervisor');
+    const isQmoPage = url.startsWith('/qmo');
     const isDemoRoutePage = url.startsWith('/admin/demo/route-patient');
-    const isDashboardPage = (url === '/dashboard' || url === '/' || url === '/admin') && !isDemoRoutePage;
+    const isDashboardPage = (url === '/dashboard' || url === '/' || url === '/admin' || isQmoPage) && !isDemoRoutePage;
 
     const handleResetDemo = () => {
         if (isDemoActionRunning) return;
@@ -101,15 +109,26 @@ export default function PortalLayout({ children }) {
                     )}
 
                     {auth?.user?.department === 'ICT / Admin' && (
-                        <Link
-                            href="/supervisor"
-                            aria-current={isSupervisorPage ? 'page' : undefined}
-                            className={`text-sm font-bold transition-colors rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0f172a] ${
-                                isSupervisorPage ? 'text-teal-400' : 'text-slate-300 hover:text-teal-400'
-                            }`}
-                        >
-                            Supervisor View
-                        </Link>
+                        <>
+                            <Link
+                                href="/supervisor"
+                                aria-current={isSupervisorPage ? 'page' : undefined}
+                                className={`text-sm font-bold transition-colors rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0f172a] ${
+                                    isSupervisorPage ? 'text-teal-400' : 'text-slate-300 hover:text-teal-400'
+                                }`}
+                            >
+                                Supervisor View
+                            </Link>
+                            <Link
+                                href="/qmo"
+                                aria-current={isQmoPage ? 'page' : undefined}
+                                className={`text-sm font-bold transition-colors rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0f172a] ${
+                                    isQmoPage ? 'text-teal-400' : 'text-slate-300 hover:text-teal-400'
+                                }`}
+                            >
+                                QMO Portal
+                            </Link>
+                        </>
                     )}
                     
                     <div className="flex items-center space-x-2.5 sm:space-x-3">
@@ -166,6 +185,44 @@ export default function PortalLayout({ children }) {
                             Exit Demo Mode
                         </button>
                     </div>
+                </div>
+            )}
+
+            {showAnnouncement && (
+                <div
+                    role="status"
+                    aria-label="System announcement"
+                    className={`border-b px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm ${
+                        systemAnnouncement.tone === 'alert'
+                            ? 'bg-rose-50 border-rose-200 text-rose-950'
+                            : systemAnnouncement.tone === 'warning'
+                                ? 'bg-amber-50 border-amber-200 text-amber-950'
+                                : 'bg-sky-50 border-sky-200 text-sky-950'
+                    }`}
+                >
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span className={`px-2 py-0.5 rounded text-[11px] font-extrabold uppercase tracking-wider shrink-0 ${
+                            systemAnnouncement.tone === 'alert'
+                                ? 'bg-rose-600 text-white'
+                                : systemAnnouncement.tone === 'warning'
+                                    ? 'bg-amber-500 text-slate-950'
+                                    : 'bg-sky-600 text-white'
+                        }`}>
+                            {systemAnnouncement.title || 'ICT Notice'}
+                        </span>
+                        {systemAnnouncement.message && (
+                            <span className="font-medium break-words">
+                                {systemAnnouncement.message}
+                            </span>
+                        )}
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setDismissedAnnouncementKey(announcementKey)}
+                        className="text-xs font-bold underline opacity-80 hover:opacity-100 shrink-0"
+                    >
+                        Dismiss
+                    </button>
                 </div>
             )}
 

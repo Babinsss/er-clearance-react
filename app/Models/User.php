@@ -23,6 +23,7 @@ class User extends Authenticatable
         'email',
         'password',
         'department',
+        'is_active',
         'last_seen_at',
         'last_login_at',
         'is_online',
@@ -51,6 +52,7 @@ class User extends Authenticatable
             'last_seen_at' => 'datetime',
             'last_login_at' => 'datetime',
             'is_online' => 'boolean',
+            'is_active' => 'boolean',
             'password' => 'hashed',
         ];
     }
