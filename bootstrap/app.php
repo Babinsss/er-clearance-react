@@ -36,6 +36,11 @@ return Application::configure(basePath: dirname(__DIR__))
             'ict.demo' => \App\Http\Middleware\ActivateIctDemoMode::class,
         ]);
 
+        $middleware->prependToPriorityList(
+            \Illuminate\Routing\Middleware\SubstituteBindings::class,
+            \App\Http\Middleware\ActivateIctDemoMode::class,
+        );
+
         $middleware->web(append: [
             \App\Http\Middleware\HandleInertiaRequests::class,
             \Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets::class,

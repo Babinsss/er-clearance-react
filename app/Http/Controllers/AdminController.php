@@ -760,7 +760,11 @@ class AdminController extends Controller
             abort(403, 'Unauthorized action.');
         }
 
-        $request->session()->forget(IctDemoService::SESSION_KEY);
+        IctDemoService::clearMaintenanceState($request);
+        $request->session()->forget([
+            IctDemoService::SESSION_KEY,
+            IctDemoService::SESSION_WARD_KEY,
+        ]);
 
         return back();
     }
@@ -771,6 +775,7 @@ class AdminController extends Controller
             abort(403, 'Unauthorized action.');
         }
 
+        IctDemoService::clearMaintenanceState($request);
         IctDemoService::resetForUser($request->user());
         $request->session()->put(IctDemoService::SESSION_KEY, true);
         $request->session()->put(
@@ -834,5 +839,71 @@ class AdminController extends Controller
         $request->session()->put(IctDemoService::SESSION_WARD_KEY, $validated['ward']);
 
         return redirect()->route('admin.demo.ward');
+    }
+
+    public function updateDemoMaintenance(Request $request)
+    {
+        if (! DepartmentRoleResolver::isAdmin($request->user()?->department)) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        if (! IctDemoService::isEnabled($request)) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => 'Maintenance Mode is only available while Demo Mode is active.',
+                ], 422);
+            }
+
+            return back()->withErrors([
+                'maintenance' => 'Maintenance Mode is only available while Demo Mode is active.',
+            ]);
+        }
+
+        $validated = $request->validate([
+            'active' => 'required|boolean',
+            'title' => 'nullable|string|max:120',
+            'message' => 'nullable|string|max:500',
+            'eta' => 'nullable|string|max:80',
+        ]);
+
+        $state = IctDemoService::setMaintenanceState($request, $validated);
+
+        IctOperationsService::recordAudit(
+            $request->user(),
+            $state['active'] ? 'demo.maintenance.enabled' : 'demo.maintenance.disabled',
+            $state['active']
+                ? "Enabled Demo Maintenance Mode ({$state['title']})"
+                : 'Disabled Demo Maintenance Mode',
+            'System',
+            'demo-maintenance',
+            [
+                'active' => $state['active'],
+                'eta' => $state['eta'],
+            ],
+            $request->ip()
+        );
+
+        if ($request->expectsJson()) {
+            return response()->json(['maintenance' => $state]);
+        }
+
+        return back();
+    }
+
+    public function demoMaintenancePreview(Request $request)
+    {
+        if (! DepartmentRoleResolver::isAdmin($request->user()?->department)) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        if (! IctDemoService::isEnabled($request)) {
+            return redirect()->route('admin.index');
+        }
+
+        return Inertia::render('Demo/Maintenance', [
+            'maintenance' => IctDemoService::getMaintenanceState($request),
+            'attemptedPath' => null,
+            'isPreview' => true,
+        ]);
     }
 }

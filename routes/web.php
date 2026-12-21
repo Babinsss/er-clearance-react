@@ -28,6 +28,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('/admin', [AdminController::class, 'index'])->name('admin.index');
         Route::get('/admin/demo/route-patient', [AdminController::class, 'demoWardRouting'])->name('admin.demo.ward');
         Route::post('/admin/demo/ward', [AdminController::class, 'setDemoWard'])->name('admin.demo.ward.select');
+        Route::post('/admin/demo/maintenance', [AdminController::class, 'updateDemoMaintenance'])->name('admin.demo.maintenance');
+        Route::get('/admin/demo/maintenance-preview', [AdminController::class, 'demoMaintenancePreview'])->name('admin.demo.maintenance-preview');
         Route::get('/admin/analytics', [AdminController::class, 'getAnalytics'])->name('admin.analytics');
         Route::post('/admin/users', [AdminController::class, 'storeUser'])->name('admin.users.store');
         Route::put('/admin/users/{id}', [AdminController::class, 'updateUser'])->name('admin.users.update');
@@ -72,27 +74,35 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::patch('/discharge-slips/{dischargeSlip}/cancel', [DischargeSlipController::class, 'cancel'])->name('discharge-slips.cancel');
         Route::delete('/discharge-slips/{dischargeSlip}', [DischargeSlipController::class, 'destroy'])->name('discharge-slips.destroy');
         Route::get('/discharge-slips/{dischargeSlip}/print', [DischargeSlipController::class, 'print'])->name('discharge-slips.print');
-    });
 
-    // --- QUALITY MANAGEMENT OFFICE (QMO) ROUTES ---
-    Route::get('/qmo', [QualityManagementController::class, 'index'])->name('qmo.index');
-    Route::get('/qmo/analytics', [QualityManagementController::class, 'analytics'])->name('qmo.analytics');
-    Route::get('/qmo/scorecards/csv', [QualityManagementController::class, 'scorecardsCsv'])->name('qmo.scorecards.csv');
-    Route::get('/qmo/audit-feed', [QualityManagementController::class, 'auditFeed'])->name('qmo.audit-feed');
-    Route::get('/qmo/archives', [QualityManagementController::class, 'archives'])->name('qmo.archives');
-    Route::get('/qmo/variances', [QualityManagementController::class, 'variancesIndex'])->name('qmo.variances.index');
-    Route::post('/qmo/variances', [QualityManagementController::class, 'storeVariance'])->name('qmo.variances.store');
-    Route::patch('/qmo/variances/{variance}', [QualityManagementController::class, 'updateVariance'])->name('qmo.variances.update');
-    Route::delete('/qmo/variances/{variance}', [QualityManagementController::class, 'destroyVariance'])->name('qmo.variances.destroy');
-    Route::get('/qmo/variances/csv', [QualityManagementController::class, 'variancesCsv'])->name('qmo.variances.csv');
+        // --- QUALITY MANAGEMENT OFFICE (QMO) ROUTES ---
+        Route::get('/qmo', [QualityManagementController::class, 'index'])->name('qmo.index');
+        Route::get('/qmo/analytics', [QualityManagementController::class, 'analytics'])->name('qmo.analytics');
+        Route::get('/qmo/scorecards/csv', [QualityManagementController::class, 'scorecardsCsv'])->name('qmo.scorecards.csv');
+        Route::get('/qmo/audit-feed', [QualityManagementController::class, 'auditFeed'])->name('qmo.audit-feed');
+        Route::get('/qmo/archives', [QualityManagementController::class, 'archives'])->name('qmo.archives');
+        Route::get('/qmo/variances', [QualityManagementController::class, 'variancesIndex'])->name('qmo.variances.index');
+        Route::post('/qmo/variances', [QualityManagementController::class, 'storeVariance'])->name('qmo.variances.store');
+        Route::patch('/qmo/variances/{variance}', [QualityManagementController::class, 'updateVariance'])->name('qmo.variances.update');
+        Route::delete('/qmo/variances/{variance}', [QualityManagementController::class, 'destroyVariance'])->name('qmo.variances.destroy');
+        Route::get('/qmo/variances/csv', [QualityManagementController::class, 'variancesCsv'])->name('qmo.variances.csv');
+    });
 
     // --- BILLING ROUTES ---
     Route::get('/billing', [BillingController::class, 'index'])->name('billing.index');
     Route::get('/billing/analytics', [BillingController::class, 'getCostCenterAnalytics'])->name('billing.analytics');
-    Route::get('/billing/reports', [BillingController::class, 'routedReports'])->name('billing.reports');
-    Route::get('/billing/reports/print', [BillingController::class, 'printRoutedReports'])->name('billing.reports.print');
-    Route::get('/billing/reports/csv', [BillingController::class, 'exportRoutedReportsCsv'])->name('billing.reports.csv');
-    Route::get('/billing/may-go-home', [BillingController::class, 'mayGoHomePatients'])->name('billing.may-go-home');
+    Route::get('/billing/reports', [BillingController::class, 'routedReports'])
+        ->middleware('ict.demo')
+        ->name('billing.reports');
+    Route::get('/billing/reports/print', [BillingController::class, 'printRoutedReports'])
+        ->middleware('ict.demo')
+        ->name('billing.reports.print');
+    Route::get('/billing/reports/csv', [BillingController::class, 'exportRoutedReportsCsv'])
+        ->middleware('ict.demo')
+        ->name('billing.reports.csv');
+    Route::get('/billing/may-go-home', [BillingController::class, 'mayGoHomePatients'])
+        ->middleware('ict.demo')
+        ->name('billing.may-go-home');
     Route::post('/billing/clear-credit', [BillingController::class, 'clearCreditOffHours'])->name('billing.clear-credit');
 
     // --- CLEARANCE ROUTES ---

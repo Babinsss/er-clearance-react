@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\ClearanceTransaction;
 use App\Models\DischargeSlip;
 use App\Models\Holiday;
+use App\Models\QualityVariance;
 use App\Models\User;
 use App\Services\IctDemoService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -405,5 +406,211 @@ class IctDemoModeTest extends TestCase
                 ->component('Clearance/PrintF07')
                 ->where('isPhilHealth', null)
             );
+    }
+
+    public function test_ict_demo_mode_isolates_qmo_and_capa_variances_from_live_data(): void
+    {
+        $admin = User::factory()->create(['department' => 'ICT / Admin', 'name' => 'ICT Admin']);
+        $qmoUser = User::factory()->create(['department' => 'Quality Management Office', 'name' => 'QMO Officer']);
+
+        $liveVariance = QualityVariance::create([
+            'reference_code' => 'QMO-VAR-2026-0001',
+            'enccode' => 'LIVE-QMO-001',
+            'hospital_number' => '000000555555',
+            'patient_name' => 'LIVE QMO PATIENT',
+            'room_ward' => 'Emergency Room',
+            'department' => 'Pharmacy',
+            'category' => 'SLA Breach',
+            'severity' => 'High',
+            'status' => 'Open',
+            'summary' => 'Live hospital SLA breach',
+            'created_by' => $qmoUser->id,
+            'updated_by' => $qmoUser->id,
+        ]);
+
+        // Real QMO staff never enters demo mode even if session key is present
+        $this->actingAs($qmoUser)
+            ->withSession([IctDemoService::SESSION_KEY => true])
+            ->getJson('/qmo/variances')
+            ->assertOk()
+            ->assertJsonFragment(['reference_code' => 'QMO-VAR-2026-0001'])
+            ->assertJsonMissing(['patient_name' => 'DELA CRUZ, JUAN D. [DEMO]']);
+
+        // Enable Demo Mode as ICT Admin
+        $this->actingAs($admin)->post('/admin/demo/enable')->assertRedirect();
+
+        $this->actingAs($admin)
+            ->get('/qmo?tab=variances')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Dashboard/QualityManagement')
+                ->where('ictDemo.active', true)
+                ->where('routedPatients', fn ($rows) => ! collect($rows)->contains('enccode', 'LIVE-QMO-001'))
+            );
+
+        // Demo variances index shows seeded demo CAPA variances, never live variances
+        $this->actingAs($admin)
+            ->getJson('/qmo/variances')
+            ->assertOk()
+            ->assertJsonFragment(['patient_name' => 'DELA CRUZ, JUAN D. [DEMO]'])
+            ->assertJsonMissing(['reference_code' => 'QMO-VAR-2026-0001']);
+
+        // Log a new CAPA Variance in Demo Mode
+        $createRes = $this->actingAs($admin)
+            ->postJson('/qmo/variances', [
+                'enccode' => 'DEMO-ER-2026-0001',
+                'hospital_number' => '000000900001001',
+                'patient_name' => 'DELA CRUZ, JUAN D. [DEMO]',
+                'room_ward' => 'Emergency Room',
+                'department' => 'Laboratory',
+                'category' => 'Pending Hold',
+                'severity' => 'Critical',
+                'status' => 'Open',
+                'summary' => 'Demo CAPA variance test log',
+                'root_cause' => 'Demo reagent delay',
+                'corrective_action' => 'Demo stock alert',
+            ])
+            ->assertCreated();
+
+        $demoVarianceId = $createRes->json('variance.id');
+        $this->assertNotNull($demoVarianceId);
+        $this->assertDatabaseMissing('quality_variances', ['summary' => 'Demo CAPA variance test log']);
+
+        // Update and delete the demo CAPA variance without touching live DB
+        $this->actingAs($admin)
+            ->patchJson("/qmo/variances/{$demoVarianceId}", [
+                'status' => 'Resolved',
+                'resolution_notes' => 'Resolved in demo sandbox',
+            ])
+            ->assertOk()
+            ->assertJsonPath('variance.status', 'Resolved');
+
+        $this->actingAs($admin)->deleteJson("/qmo/variances/{$demoVarianceId}")->assertOk();
+
+        // QMO analytics, audit feed, archives, and MGH stay isolated and healthy
+        $this->actingAs($admin)->getJson('/qmo/analytics')->assertOk();
+        $this->actingAs($admin)->getJson('/qmo/audit-feed')->assertOk();
+        $this->actingAs($admin)->getJson('/qmo/archives')->assertOk();
+        $this->actingAs($admin)->getJson('/billing/may-go-home')->assertOk()->assertJsonPath('summary.total', 0);
+
+        // Exit Demo Mode and verify live variance is intact
+        $this->actingAs($admin)->post('/admin/demo/disable')->assertRedirect();
+
+        $this->actingAs($admin)
+            ->getJson('/qmo/variances')
+            ->assertOk()
+            ->assertJsonFragment(['reference_code' => 'QMO-VAR-2026-0001'])
+            ->assertJsonMissing(['summary' => 'Demo CAPA variance test log']);
+
+        $this->assertDatabaseHas('quality_variances', [
+            'id' => $liveVariance->id,
+            'reference_code' => 'QMO-VAR-2026-0001',
+            'status' => 'Open',
+        ]);
+    }
+
+    public function test_ict_demo_maintenance_mode_is_demo_only_and_blocks_simulated_stations_without_affecting_live_users(): void
+    {
+        $admin = User::factory()->create(['department' => 'ICT / Admin', 'name' => 'ICT Admin']);
+        $liveWard = User::factory()->create(['department' => 'Emergency Room', 'name' => 'Live ER Nurse']);
+
+        // Non-admin users cannot access demo maintenance controls
+        $this->actingAs($liveWard)->post('/admin/demo/maintenance', ['active' => true])->assertForbidden();
+        $this->actingAs($liveWard)->get('/admin/demo/maintenance-preview')->assertForbidden();
+
+        // Admin cannot enable Demo Maintenance Mode while Demo Mode is off
+        $this->actingAs($admin)
+            ->postJson('/admin/demo/maintenance', ['active' => true])
+            ->assertStatus(422);
+
+        // Enable Demo Mode, then turn on Demo Maintenance Mode
+        $this->actingAs($admin)->post('/admin/demo/enable')->assertRedirect();
+
+        $this->actingAs($admin)
+            ->postJson('/admin/demo/maintenance', [
+                'active' => true,
+                'title' => 'Planned iHOMIS Patch Window',
+                'message' => 'Hold new clearance routing while ICT verifies patch.',
+                'eta' => '11:30 PM',
+            ])
+            ->assertOk()
+            ->assertJsonPath('maintenance.active', true)
+            ->assertJsonPath('maintenance.title', 'Planned iHOMIS Patch Window')
+            ->assertJsonPath('maintenance.eta', '11:30 PM');
+
+        // ICT Admin retains access to /admin, system health, and maintenance preview
+        $this->actingAs($admin)
+            ->get('/admin?tab=operations')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Admin/Index')
+                ->where('ictDemo.active', true)
+                ->where('ictDemo.maintenance.active', true)
+                ->where('ictDemo.maintenance.title', 'Planned iHOMIS Patch Window')
+            );
+
+        $this->actingAs($admin)->getJson('/admin/system-health')->assertOk();
+
+        $this->actingAs($admin)
+            ->get('/admin/demo/maintenance-preview')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Demo/Maintenance')
+                ->where('maintenance.active', true)
+                ->where('isPreview', true)
+            );
+
+        // Simulated Ward, Supervisor, and QMO portals show the Demo Maintenance screen
+        foreach (['/admin/demo/route-patient', '/supervisor', '/qmo'] as $blockedPath) {
+            $this->actingAs($admin)
+                ->get($blockedPath)
+                ->assertOk()
+                ->assertInertia(fn (Assert $page) => $page
+                    ->component('Demo/Maintenance')
+                    ->where('attemptedPath', $blockedPath)
+                    ->where('maintenance.active', true)
+                );
+        }
+
+        // Demo mutations are blocked with 503 during Demo Maintenance Mode
+        $this->actingAs($admin)
+            ->postJson('/transactions', [
+                'enccode' => 'DEMO-ER-2026-0010',
+                'hospital_number' => '000000900001010',
+                'patient_name' => 'RAMOS, PEDRO A. [DEMO]',
+            ])
+            ->assertStatus(503);
+
+        $this->actingAs($admin)
+            ->postJson('/qmo/variances', [
+                'category' => 'SLA Breach',
+                'severity' => 'Medium',
+                'summary' => 'Should be blocked during maintenance',
+            ])
+            ->assertStatus(503);
+
+        // Live hospital users and /tv-queue remain completely unaffected
+        $this->actingAs($liveWard)
+            ->get('/')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->component('Dashboard/Ward'));
+
+        $this->get('/tv-queue')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->component('Dashboard/TvDisplay'));
+
+        // Live audit logs never receive demo maintenance entries
+        $this->assertDatabaseMissing('ict_audit_logs', ['action' => 'demo.maintenance.enabled']);
+
+        // Turn off Demo Maintenance Mode and verify simulated stations resume
+        $this->actingAs($admin)
+            ->postJson('/admin/demo/maintenance', ['active' => false])
+            ->assertOk()
+            ->assertJsonPath('maintenance.active', false);
+
+        $this->actingAs($admin)
+            ->get('/admin/demo/route-patient')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->component('Dashboard/Ward'));
     }
 }

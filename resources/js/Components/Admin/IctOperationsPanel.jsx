@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { router } from '@inertiajs/react';
+import { Link, router, usePage } from '@inertiajs/react';
 import axios from 'axios';
 
 function StatusDot({ ok, label }) {
@@ -21,9 +21,22 @@ export default function IctOperationsPanel({
     onOpenDepartments,
     onToast,
 }) {
+    const { ictDemo } = usePage().props;
+    const isDemoActive = Boolean(ictDemo?.active);
+    const demoMaintenance = ictDemo?.maintenance || { active: false, title: '', message: '', eta: '' };
+
     const [health, setHealth] = useState(initialHealth);
     const [refreshing, setRefreshing] = useState(false);
     const [runningPing, setRunningPing] = useState(false);
+
+    const [maintenanceForm, setMaintenanceForm] = useState({
+        active: Boolean(demoMaintenance.active),
+        title: demoMaintenance.title || 'Scheduled System Maintenance',
+        message: demoMaintenance.message || 'RMPH Clearance is temporarily paused while ICT performs system and iHOMIS maintenance.',
+        eta: demoMaintenance.eta || '',
+    });
+    const [savingMaintenance, setSavingMaintenance] = useState(false);
+    const [togglingDemoForMaintenance, setTogglingDemoForMaintenance] = useState(false);
 
     const [bannerForm, setBannerForm] = useState({
         is_active: Boolean(initialAnnouncement?.is_active),
@@ -50,6 +63,51 @@ export default function IctOperationsPanel({
             });
         }
     }, [initialAnnouncement]);
+
+    useEffect(() => {
+        setMaintenanceForm({
+            active: Boolean(demoMaintenance.active),
+            title: demoMaintenance.title || 'Scheduled System Maintenance',
+            message: demoMaintenance.message || 'RMPH Clearance is temporarily paused while ICT performs system and iHOMIS maintenance.',
+            eta: demoMaintenance.eta || '',
+        });
+    }, [demoMaintenance.active, demoMaintenance.title, demoMaintenance.message, demoMaintenance.eta]);
+
+    const submitDemoMaintenance = (nextActive) => {
+        if (!isDemoActive || savingMaintenance) return;
+        setSavingMaintenance(true);
+        router.post('/admin/demo/maintenance', {
+            active: nextActive,
+            title: maintenanceForm.title,
+            message: maintenanceForm.message,
+            eta: maintenanceForm.eta,
+        }, {
+            preserveScroll: true,
+            onSuccess: () => {
+                onToast?.(
+                    nextActive
+                        ? 'Demo Maintenance Mode enabled. Simulated clinical and QMO stations are now paused.'
+                        : 'Demo Maintenance Mode turned off.'
+                );
+            },
+            onError: (errors) => {
+                const msg = Object.values(errors || {}).flat().find(Boolean);
+                onToast?.(msg || 'Failed to update Demo Maintenance Mode.', true);
+            },
+            onFinish: () => setSavingMaintenance(false),
+        });
+    };
+
+    const handleEnterDemoForMaintenance = () => {
+        if (togglingDemoForMaintenance) return;
+        setTogglingDemoForMaintenance(true);
+        router.post('/admin/demo/enable', {}, {
+            preserveScroll: true,
+            onSuccess: () => onToast?.('Demo mode enabled. You can now test Maintenance Mode safely.'),
+            onError: () => onToast?.('Failed to enable Demo Mode.', true),
+            onFinish: () => setTogglingDemoForMaintenance(false),
+        });
+    };
 
     const handleRefreshHealth = async () => {
         setRefreshing(true);
@@ -115,6 +173,140 @@ export default function IctOperationsPanel({
 
     return (
         <div className="space-y-6">
+            {/* Maintenance Mode (Demo Only) */}
+            <section className={`rounded-xl border shadow-sm p-5 ${
+                isDemoActive && demoMaintenance.active
+                    ? 'bg-amber-50/70 border-amber-300'
+                    : 'bg-white border-slate-200'
+            }`}>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                            <h2 className="text-base font-bold text-slate-900 tracking-tight">
+                                Maintenance Mode
+                            </h2>
+                            <span className="inline-flex items-center px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-[11px] font-black uppercase tracking-wider text-amber-900">
+                                Demo Only
+                            </span>
+                            {isDemoActive && (
+                                <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${
+                                    demoMaintenance.active
+                                        ? 'bg-rose-600 border-rose-600 text-white'
+                                        : 'bg-slate-100 border-slate-200 text-slate-700'
+                                }`}>
+                                    {demoMaintenance.active ? 'Active in Sandbox' : 'Off'}
+                                </span>
+                            )}
+                        </div>
+                        <p className="text-xs text-slate-600 mt-1">
+                            Simulates pausing clinical routing, Supervisor, QMO, and Discharge Slips during ICT maintenance while keeping this ICT Portal accessible.
+                        </p>
+                    </div>
+
+                    {!isDemoActive && (
+                        <button
+                            type="button"
+                            disabled={togglingDemoForMaintenance}
+                            onClick={handleEnterDemoForMaintenance}
+                            className="px-3.5 py-2 min-h-[36px] rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                        >
+                            {togglingDemoForMaintenance ? 'Starting Demo...' : 'Enter Demo Mode to Try'}
+                        </button>
+                    )}
+                </div>
+
+                {isDemoActive && (
+                    <div className="mt-4 pt-4 border-t border-slate-200 space-y-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                                <label htmlFor="demo-maint-title" className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">
+                                    Maintenance Title
+                                </label>
+                                <input
+                                    id="demo-maint-title"
+                                    type="text"
+                                    maxLength={120}
+                                    value={maintenanceForm.title}
+                                    onChange={(e) => setMaintenanceForm({ ...maintenanceForm, title: e.target.value })}
+                                    placeholder="Scheduled System Maintenance"
+                                    className="w-full rounded-lg border-slate-300 bg-slate-50 focus:bg-white text-sm text-slate-900 focus:border-teal-600 focus:ring-teal-600"
+                                />
+                            </div>
+                            <div>
+                                <label htmlFor="demo-maint-eta" className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">
+                                    Expected Return / Window (Optional)
+                                </label>
+                                <input
+                                    id="demo-maint-eta"
+                                    type="text"
+                                    maxLength={80}
+                                    value={maintenanceForm.eta}
+                                    onChange={(e) => setMaintenanceForm({ ...maintenanceForm, eta: e.target.value })}
+                                    placeholder="e.g. Back online at 11:30 PM"
+                                    className="w-full rounded-lg border-slate-300 bg-slate-50 focus:bg-white text-sm text-slate-900 focus:border-teal-600 focus:ring-teal-600"
+                                />
+                            </div>
+                        </div>
+
+                        <div>
+                            <label htmlFor="demo-maint-message" className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">
+                                Staff Maintenance Message
+                            </label>
+                            <textarea
+                                id="demo-maint-message"
+                                rows={2}
+                                maxLength={500}
+                                value={maintenanceForm.message}
+                                onChange={(e) => setMaintenanceForm({ ...maintenanceForm, message: e.target.value })}
+                                placeholder="Short guidance shown to Ward, Cost Center, and Billing staff"
+                                className="w-full rounded-lg border-slate-300 bg-slate-50 focus:bg-white text-sm text-slate-900 focus:border-teal-600 focus:ring-teal-600"
+                            />
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                            <Link
+                                href="/admin/demo/maintenance-preview"
+                                className="px-3.5 py-2 min-h-[36px] inline-flex items-center rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold transition-colors"
+                            >
+                                Preview Staff Screen
+                            </Link>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                                {demoMaintenance.active ? (
+                                    <>
+                                        <button
+                                            type="button"
+                                            disabled={savingMaintenance}
+                                            onClick={() => submitDemoMaintenance(true)}
+                                            className="px-3.5 py-2 min-h-[36px] rounded-lg border border-amber-400 bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-bold transition-colors disabled:opacity-50"
+                                        >
+                                            {savingMaintenance ? 'Saving...' : 'Update Message'}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={savingMaintenance}
+                                            onClick={() => submitDemoMaintenance(false)}
+                                            className="px-4 py-2 min-h-[36px] rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-colors disabled:opacity-50"
+                                        >
+                                            {savingMaintenance ? 'Updating...' : 'Turn Off Maintenance Mode'}
+                                        </button>
+                                    </>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        disabled={savingMaintenance}
+                                        onClick={() => submitDemoMaintenance(true)}
+                                        className="px-4 py-2 min-h-[36px] rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-colors disabled:opacity-50"
+                                    >
+                                        {savingMaintenance ? 'Enabling...' : 'Turn On Maintenance Mode (Demo)'}
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                )}
+            </section>
+
             {/* System Health & Integration Monitor */}
             <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
                 <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">

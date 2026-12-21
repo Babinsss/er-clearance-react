@@ -50,14 +50,21 @@ function formatHolidayDisplay(dateStr) {
     };
 }
 
+const VALID_ADMIN_TABS = ['analytics', 'patients', 'discharge_slips', 'staff', 'departments', 'holidays', 'operations', 'logs'];
+
 export default function AdminDashboard({ auth, staff = [], departments = [], ihomisWards = [], holidays = [], transactions = [], systemHealth = null, announcement = null }) {
     const { ictDemo } = usePage().props;
     const isDemoActive = Boolean(ictDemo?.active);
+    const isDemoMaintenanceActive = Boolean(isDemoActive && ictDemo?.maintenance?.active);
     const demoRenderKey = isDemoActive ? `demo-${ictDemo?.version ?? 0}` : 'live';
     const [isTogglingDemo, setIsTogglingDemo] = useState(false);
 
     // Default to analytics tab so the chart is the first thing the Admin sees
-    const [activeTab, setActiveTab] = useState('analytics'); 
+    const [activeTab, setActiveTab] = useState(() => {
+        if (typeof window === 'undefined') return 'analytics';
+        const requested = new URLSearchParams(window.location.search).get('tab');
+        return VALID_ADMIN_TABS.includes(requested) ? requested : 'analytics';
+    });
     const [searchTerms, setSearchTerms] = useState({
         patients: '',
         staff: '',
@@ -1089,6 +1096,23 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                 >
                                     Route Patient (Demo)
                                 </Link>
+                                <Link
+                                    href="/qmo?tab=variances"
+                                    className="block w-full text-center px-3 py-1.5 rounded-md text-xs font-bold bg-teal-500/20 hover:bg-teal-500/30 text-teal-200 border border-teal-400/30 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
+                                >
+                                    Log CAPA Variance (Demo)
+                                </Link>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab('operations')}
+                                    className={`w-full px-3 py-1.5 rounded-md text-xs font-bold border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+                                        isDemoMaintenanceActive
+                                            ? 'bg-rose-500/25 hover:bg-rose-500/35 text-rose-200 border-rose-400/50'
+                                            : 'bg-slate-800/90 hover:bg-slate-700 text-amber-200 border-amber-400/30'
+                                    }`}
+                                >
+                                    {isDemoMaintenanceActive ? 'Maintenance Mode: ON' : 'Maintenance Mode (Demo)'}
+                                </button>
                                 <button
                                     type="button"
                                     disabled={isTogglingDemo}

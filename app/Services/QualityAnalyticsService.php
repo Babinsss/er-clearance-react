@@ -997,7 +997,7 @@ class QualityAnalyticsService
 
     private function fetchMghOrderedAtSafe(array $enccodes): array
     {
-        if (empty($enccodes)) {
+        if (empty($enccodes) || IctDemoService::isActive()) {
             return [];
         }
 

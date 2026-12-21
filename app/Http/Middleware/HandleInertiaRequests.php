@@ -41,6 +41,16 @@ class HandleInertiaRequests extends Middleware
                 'eligible' => IctDemoService::isEligible($request->user()),
                 'active' => IctDemoService::isEnabled($request),
                 'version' => (int) $request->session()->get(IctDemoService::SESSION_VERSION_KEY, 0),
+                'maintenance' => IctDemoService::isEnabled($request)
+                    ? IctDemoService::getMaintenanceState($request)
+                    : [
+                        'active' => false,
+                        'title' => 'Scheduled System Maintenance',
+                        'message' => '',
+                        'eta' => '',
+                        'enabled_by' => null,
+                        'enabled_at' => null,
+                    ],
             ],
             'systemAnnouncement' => function () use ($request) {
                 if (!$request->user()) {

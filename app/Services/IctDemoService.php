@@ -9,6 +9,7 @@ use App\Models\Department;
 use App\Models\DischargeSlip;
 use App\Models\DischargeSlipLog;
 use App\Models\Holiday;
+use App\Models\QualityVariance;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -23,6 +24,7 @@ class IctDemoService
     public const SESSION_KEY = 'ict_demo_mode';
     public const SESSION_VERSION_KEY = 'ict_demo_version';
     public const SESSION_WARD_KEY = 'ict_demo_ward';
+    public const SESSION_MAINTENANCE_KEY = 'ict_demo_maintenance';
     public const DEFAULT_DEMO_WARD = 'Emergency Room';
     public const CONNECTION_NAME = 'ict_demo';
 
@@ -37,6 +39,75 @@ class IctDemoService
     {
         return self::isEligible($request->user())
             && $request->session()->get(self::SESSION_KEY, false) === true;
+    }
+
+    /**
+     * @return array{active: bool, title: string, message: string, eta: string, enabled_by: ?string, enabled_at: ?string}
+     */
+    public static function getMaintenanceState(Request $request): array
+    {
+        $default = [
+            'active' => false,
+            'title' => 'Scheduled System Maintenance',
+            'message' => 'RMPH Clearance is temporarily paused while ICT performs system and iHOMIS maintenance.',
+            'eta' => '',
+            'enabled_by' => null,
+            'enabled_at' => null,
+        ];
+
+        if (! self::isEnabled($request)) {
+            return $default;
+        }
+
+        $stored = $request->session()->get(self::SESSION_MAINTENANCE_KEY);
+        if (! is_array($stored)) {
+            return $default;
+        }
+
+        return [
+            'active' => (bool) ($stored['active'] ?? false),
+            'title' => trim((string) ($stored['title'] ?? '')) ?: $default['title'],
+            'message' => trim((string) ($stored['message'] ?? '')) ?: $default['message'],
+            'eta' => trim((string) ($stored['eta'] ?? '')),
+            'enabled_by' => $stored['enabled_by'] ?? null,
+            'enabled_at' => $stored['enabled_at'] ?? null,
+        ];
+    }
+
+    public static function isMaintenanceActive(Request $request): bool
+    {
+        return self::getMaintenanceState($request)['active'] === true;
+    }
+
+    /**
+     * @param  array{active: bool, title?: ?string, message?: ?string, eta?: ?string}  $input
+     * @return array{active: bool, title: string, message: string, eta: string, enabled_by: ?string, enabled_at: ?string}
+     */
+    public static function setMaintenanceState(Request $request, array $input): array
+    {
+        $active = (bool) ($input['active'] ?? false);
+        $title = trim((string) ($input['title'] ?? '')) ?: 'Scheduled System Maintenance';
+        $message = trim((string) ($input['message'] ?? ''))
+            ?: 'RMPH Clearance is temporarily paused while ICT performs system and iHOMIS maintenance.';
+        $eta = trim((string) ($input['eta'] ?? ''));
+
+        $state = [
+            'active' => $active,
+            'title' => $title,
+            'message' => $message,
+            'eta' => $eta,
+            'enabled_by' => $active ? ($request->user()?->name ?? 'ICT Admin') : null,
+            'enabled_at' => $active ? now('Asia/Manila')->format('M d, Y h:i A') : null,
+        ];
+
+        $request->session()->put(self::SESSION_MAINTENANCE_KEY, $state);
+
+        return $state;
+    }
+
+    public static function clearMaintenanceState(Request $request): void
+    {
+        $request->session()->forget(self::SESSION_MAINTENANCE_KEY);
     }
 
     public static function isActive(): bool
@@ -82,18 +153,27 @@ class IctDemoService
             touch($path);
         }
 
-        $needsMigrate = $needsCreate
+        $needsBaseInit = $needsCreate
             || ! Schema::connection(self::CONNECTION_NAME)->hasTable('clearance_transactions')
-            || ! Schema::connection(self::CONNECTION_NAME)->hasTable('discharge_slips')
-            || ! Schema::connection(self::CONNECTION_NAME)->hasTable('ict_audit_logs');
+            || ! Schema::connection(self::CONNECTION_NAME)->hasTable('discharge_slips');
+
+        $needsMigrate = $needsBaseInit
+            || ! Schema::connection(self::CONNECTION_NAME)->hasTable('ict_audit_logs')
+            || ! Schema::connection(self::CONNECTION_NAME)->hasTable('quality_variances');
 
         if ($needsMigrate) {
-            self::runWithDemoConnection($user, function () use ($user) {
+            self::runWithDemoConnection($user, function () use ($user, $needsBaseInit) {
                 Artisan::call('migrate', [
                     '--database' => self::CONNECTION_NAME,
                     '--force' => true,
                 ]);
-                self::seedDemoData($user);
+
+                if ($needsBaseInit) {
+                    self::seedDemoData($user);
+                } else {
+                    self::upsertCurrentAdminUser($user);
+                    self::seedDemoVariances($user);
+                }
             }, false);
 
             return;
@@ -1037,6 +1117,99 @@ class IctDemoService
                 'action' => $slip->status === DischargeSlip::STATUS_DRAFT ? 'draft_created' : 'issued',
                 'payload' => ['demo' => true],
                 'created_at' => now()->subMinutes(15),
+            ]);
+        }
+
+        self::seedDemoVariances($user);
+    }
+
+    private static function seedDemoVariances(User $user): void
+    {
+        if (QualityVariance::query()->exists()) {
+            return;
+        }
+
+        $year = now('Asia/Manila')->format('Y');
+        $today = now('Asia/Manila');
+
+        $seeds = [
+            [
+                'reference_code' => "QMO-VAR-{$year}-9001",
+                'enccode' => 'DEMO-ER-2026-0001',
+                'hospital_number' => '000000900001001',
+                'patient_name' => 'DELA CRUZ, JUAN D. [DEMO]',
+                'room_ward' => 'Emergency Room',
+                'department' => 'Radiology',
+                'category' => 'Pending Hold',
+                'severity' => 'High',
+                'status' => 'Open',
+                'summary' => 'Chest X-ray film verification delayed >30m (Demo)',
+                'root_cause' => 'Shift handover backlog at Radiology reading station.',
+                'corrective_action' => 'Assign dedicated ER stat film checker during peak afternoon hours.',
+                'assigned_to' => 'Demo Radiology Staff',
+                'due_date' => $today->copy()->subDays(2)->toDateString(),
+                'resolution_notes' => null,
+                'resolved_at' => null,
+            ],
+            [
+                'reference_code' => "QMO-VAR-{$year}-9002",
+                'enccode' => 'DEMO-SUR-2026-0002',
+                'hospital_number' => '000000900001002',
+                'patient_name' => 'SANTOS, MARIA L. [DEMO]',
+                'room_ward' => 'Surgical Ward',
+                'department' => 'CSR',
+                'category' => 'Documentation Gap',
+                'severity' => 'Medium',
+                'status' => 'Under Review',
+                'summary' => 'Oxygen cylinder return remark incomplete at routing (Demo)',
+                'root_cause' => 'Ward clerk routed clearance before logging cylinder serial number.',
+                'corrective_action' => 'Verify oxygen remark prompt before ward routing submission.',
+                'assigned_to' => 'Demo Surgical Clerk',
+                'due_date' => $today->copy()->addDays(3)->toDateString(),
+                'resolution_notes' => null,
+                'resolved_at' => null,
+            ],
+            [
+                'reference_code' => "QMO-VAR-{$year}-9003",
+                'enccode' => 'DEMO-MED-2026-0004',
+                'hospital_number' => '000000900001004',
+                'patient_name' => 'BAUTISTA, ELENA R. [DEMO]',
+                'room_ward' => 'Female Medical Ward',
+                'department' => 'Credit and Collection',
+                'category' => 'SLA Breach',
+                'severity' => 'Medium',
+                'status' => 'Resolved',
+                'summary' => 'Promissory note assessment exceeded 30m target (Demo)',
+                'root_cause' => 'Missing PhilHealth indigent attachment during initial billing review.',
+                'corrective_action' => 'Pre-check NBB documentation at ward intake.',
+                'assigned_to' => 'Demo Credit Officer',
+                'due_date' => $today->copy()->subDay()->toDateString(),
+                'resolution_notes' => 'Attachment verified and billing clearance completed.',
+                'resolved_at' => now()->subHours(5),
+            ],
+        ];
+
+        foreach ($seeds as $seed) {
+            QualityVariance::create([
+                'reference_code' => $seed['reference_code'],
+                'enccode' => $seed['enccode'],
+                'hospital_number' => $seed['hospital_number'],
+                'patient_name' => $seed['patient_name'],
+                'room_ward' => $seed['room_ward'],
+                'department' => $seed['department'],
+                'category' => $seed['category'],
+                'severity' => $seed['severity'],
+                'status' => $seed['status'],
+                'summary' => $seed['summary'],
+                'root_cause' => $seed['root_cause'],
+                'corrective_action' => $seed['corrective_action'],
+                'assigned_to' => $seed['assigned_to'],
+                'due_date' => $seed['due_date'],
+                'resolution_notes' => $seed['resolution_notes'],
+                'created_by' => $user->id,
+                'updated_by' => $user->id,
+                'resolved_by' => $seed['resolved_at'] ? $user->id : null,
+                'resolved_at' => $seed['resolved_at'],
             ]);
         }
     }

@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { Head, router } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
 import axios from 'axios';
 import PortalLayout from '@/Layouts/PortalLayout';
 import BillingReportsPanel from '@/Components/BillingReportsPanel';
@@ -11,6 +11,8 @@ import QmoArchivesPanel from '@/Components/Qmo/QmoArchivesPanel';
 import QmoVariancesPanel from '@/Components/Qmo/QmoVariancesPanel';
 import QmoVarianceModal from '@/Components/Qmo/QmoVarianceModal';
 
+const VALID_QMO_TABS = ['overview', 'scorecards', 'audit', 'variances', 'archives', 'routing', 'reports', 'may_go_home'];
+
 export default function QualityManagement({
     overview: initialOverview,
     routedPatients = [],
@@ -18,7 +20,15 @@ export default function QualityManagement({
     costCentersList = [],
     varianceOptions = { categories: [], severities: [], statuses: [] },
 }) {
-    const [activeTab, setActiveTab] = useState('overview');
+    const { ictDemo } = usePage().props;
+    const isDemoActive = Boolean(ictDemo?.active);
+    const demoRenderKey = isDemoActive ? `demo-${ictDemo?.version ?? 0}` : 'live';
+
+    const [activeTab, setActiveTab] = useState(() => {
+        if (typeof window === 'undefined') return 'overview';
+        const requested = new URLSearchParams(window.location.search).get('tab');
+        return VALID_QMO_TABS.includes(requested) ? requested : 'overview';
+    });
     const [overview, setOverview] = useState(initialOverview);
     const [filters, setFilters] = useState(
         initialOverview?.filters || { days: 30, sla_target: 30, e2e_sla: 60, ward: 'all' }
@@ -46,6 +56,10 @@ export default function QualityManagement({
 
     useEffect(() => {
         setOverview(initialOverview);
+        const v = initialOverview?.kpis?.variances;
+        if (v) {
+            setOpenVarianceCount((v.open ?? 0) + (v.under_review ?? 0));
+        }
     }, [initialOverview]);
 
     // Real-time clearance updates listener (debounced to prevent burst reloads)
@@ -435,11 +449,12 @@ export default function QualityManagement({
                             )}
 
                             {activeTab === 'audit' && (
-                                <QmoAuditFeedPanel onFlagVariance={handleOpenVarianceModal} />
+                                <QmoAuditFeedPanel key={demoRenderKey} onFlagVariance={handleOpenVarianceModal} />
                             )}
 
                             {activeTab === 'variances' && (
                                 <QmoVariancesPanel
+                                    key={demoRenderKey}
                                     options={varianceOptions}
                                     refreshTick={varianceRefreshTick}
                                     onCreateNew={() => handleOpenVarianceModal()}
@@ -450,6 +465,7 @@ export default function QualityManagement({
 
                             {activeTab === 'archives' && (
                                 <QmoArchivesPanel
+                                    key={demoRenderKey}
                                     wards={wards}
                                     onFlagVariance={handleOpenVarianceModal}
                                 />
@@ -593,11 +609,11 @@ export default function QualityManagement({
                             )}
 
                             {activeTab === 'reports' && (
-                                <BillingReportsPanel liveSyncTick={liveSyncTick} />
+                                <BillingReportsPanel key={demoRenderKey} liveSyncTick={liveSyncTick} />
                             )}
 
                             {activeTab === 'may_go_home' && (
-                                <HeadBillingMayGoHomePanel />
+                                <HeadBillingMayGoHomePanel key={demoRenderKey} />
                             )}
                         </div>
                     </div>

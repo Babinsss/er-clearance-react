@@ -6,6 +6,7 @@ export default function PortalLayout({ children }) {
     const { props, url } = usePage();
     const { auth, ictDemo, systemAnnouncement } = props;
     const isDemoActive = Boolean(ictDemo?.active);
+    const isDemoMaintenanceActive = Boolean(isDemoActive && ictDemo?.maintenance?.active);
     const [dismissedAnnouncementKey, setDismissedAnnouncementKey] = useState(null);
     const announcementKey = systemAnnouncement
         ? `${systemAnnouncement.id}-${systemAnnouncement.updated_at || ''}`
@@ -32,6 +33,20 @@ export default function PortalLayout({ children }) {
         if (isDemoActionRunning) return;
         setIsDemoActionRunning(true);
         router.post('/admin/demo/disable', {}, {
+            preserveScroll: true,
+            onFinish: () => setIsDemoActionRunning(false),
+        });
+    };
+
+    const handleDisableMaintenance = () => {
+        if (isDemoActionRunning) return;
+        setIsDemoActionRunning(true);
+        router.post('/admin/demo/maintenance', {
+            active: false,
+            title: ictDemo?.maintenance?.title || '',
+            message: ictDemo?.maintenance?.message || '',
+            eta: ictDemo?.maintenance?.eta || '',
+        }, {
             preserveScroll: true,
             onFinish: () => setIsDemoActionRunning(false),
         });
@@ -163,11 +178,34 @@ export default function PortalLayout({ children }) {
                         <span className="bg-slate-950 text-amber-300 text-[11px] font-black uppercase tracking-wider px-2.5 py-1 rounded">
                             Demo Mode Active
                         </span>
+                        {isDemoMaintenanceActive && (
+                            <span className="bg-rose-600 text-white text-[11px] font-black uppercase tracking-wider px-2.5 py-1 rounded">
+                                Maintenance Mode On
+                            </span>
+                        )}
                         <span className="font-semibold">
                             Isolated sandbox only. Changes never touch live hospital records, queues, iHOMIS, or /tv-queue.
                         </span>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                        {isDemoMaintenanceActive && (
+                            <>
+                                <Link
+                                    href="/admin/demo/maintenance-preview"
+                                    className="bg-white hover:bg-amber-50 text-slate-950 border border-amber-600/40 rounded px-3 py-1 text-xs font-bold transition-colors"
+                                >
+                                    Preview Staff Screen
+                                </Link>
+                                <button
+                                    type="button"
+                                    disabled={isDemoActionRunning}
+                                    onClick={handleDisableMaintenance}
+                                    className="bg-rose-600 hover:bg-rose-700 text-white rounded px-3 py-1 text-xs font-bold transition-colors disabled:opacity-50"
+                                >
+                                    Turn Off Maintenance
+                                </button>
+                            </>
+                        )}
                         <button
                             type="button"
                             disabled={isDemoActionRunning}

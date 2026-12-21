@@ -8,6 +8,7 @@ use App\Models\ClearanceTransaction;
 use App\Models\Department;
 use App\Models\User;
 use App\Services\DepartmentOperatingHours;
+use App\Services\IctDemoService;
 use App\Services\TurnaroundAnalyticsService;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -1343,6 +1344,35 @@ class BillingController extends Controller
         $search = trim((string) $request->query('search', ''));
         $page = max(1, (int) $request->query('page', 1));
         $perPage = 50;
+
+        if (IctDemoService::isActive()) {
+            return response()->json([
+                'records' => [],
+                'summary' => [
+                    'total' => 0,
+                    'active_mgh' => 0,
+                    'discharged' => 0,
+                    'philhealth' => 0,
+                    'non_philhealth' => 0,
+                    'nbb' => 0,
+                    'is_paginated_all_time' => false,
+                ],
+                'pagination' => [
+                    'current_page' => 1,
+                    'per_page' => $perPage,
+                    'has_prev' => false,
+                    'has_next' => false,
+                    'total' => 0,
+                    'last_page' => 1,
+                    'from' => 0,
+                    'to' => 0,
+                ],
+                'availableWards' => [],
+                'availableDispositions' => [],
+                'period' => $period,
+                'syncedAt' => now('Asia/Manila')->format('M d, Y h:i:s A'),
+            ]);
+        }
 
         try {
             $db = DB::connection('ihomis');
