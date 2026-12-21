@@ -63,17 +63,20 @@ class DashboardPortalController extends Controller
         $completedQuery = ClearanceTransaction::where('overall_status', '!=', 'Cancelled')
             ->whereIn('enccode', $clearedEnccodes);
 
+        $canonicalUserDept = BillingController::resolveCanonicalCostCenter($user->department) ?? $user->department;
         $deptUpper = strtoupper(trim((string) $user->department));
         $this->applyCostCenterWardScope($activeQuery, $completedQuery, $deptUpper);
 
-        $activeTransactions = $activeQuery->orderBy('created_at', 'desc')->get();
+        $activeTransactions = $activeQuery->orderBy('created_at', 'desc')
+            ->get()
+            ->filter(fn (ClearanceTransaction $txn) => $this->transactionRequiresCostCenter($txn, $canonicalUserDept))
+            ->values();
         $activeEnccodes = $activeTransactions->pluck('enccode')->toArray();
         $pendingRemarksByEnccode = ClearancePendingRemark::whereIn('enccode', $activeEnccodes)
             ->with('user:id,name')
             ->get()
             ->groupBy('enccode');
 
-        $canonicalUserDept = BillingController::resolveCanonicalCostCenter($user->department) ?? $user->department;
         $operatingHours = new DepartmentOperatingHours();
         $now = now();
         $departmentSchedule = $operatingHours->getStatusAt($canonicalUserDept, $now);
@@ -192,16 +195,40 @@ class DashboardPortalController extends Controller
                 });
             }
         } elseif (str_contains($deptUpper, 'CREDIT') || str_contains($deptUpper, 'COLLECT')) {
-            $nonAdmittedWards = ['Emergency Room', 'ER', 'Emergency', 'Outpatient', 'OPD'];
+            // Match DepartmentRoleResolver::isErWard() / isOutpatientWard() without short '%ER%' substring wildcards
+            // that falsely exclude admitted wards such as Veterans Ward.
+            $excludedSubstrings = ['Emergency', 'Outpatient', 'OPD', 'Hemodialysis', 'Dialysis', 'HDU'];
             foreach ([$activeQuery, $completedQuery] as $q) {
-                $q->where(function ($sub) use ($nonAdmittedWards) {
-                    $sub->whereNotNull('room_ward');
-                    foreach ($nonAdmittedWards as $w) {
+                $q->where(function ($sub) use ($excludedSubstrings) {
+                    $sub->whereNotNull('room_ward')
+                        ->whereRaw("LOWER(TRIM(room_ward)) NOT IN ('emergency room', 'er')");
+                    foreach ($excludedSubstrings as $w) {
                         $sub->where('room_ward', 'not like', "%{$w}%");
                     }
                 });
             }
         }
+    }
+
+    /**
+     * Confirm a transaction actually requires the station using the canonical routing rules.
+     */
+    private function transactionRequiresCostCenter(ClearanceTransaction $txn, string $canonicalDept): bool
+    {
+        $required = BillingController::getRequiredDepartmentsForWard(
+            $txn->room_ward,
+            (bool) $txn->requires_or,
+            (bool) $txn->requires_nicu,
+            (bool) $txn->requires_hdu
+        );
+
+        foreach ($required as $reqDept) {
+            if (BillingController::departmentsMatch($reqDept, $canonicalDept)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function buildWardResponse(Request $request, $user)

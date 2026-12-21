@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useRef, useEffect } from 'react';
 
 function DeltaBadge({ current, previous, suffix = '%', higherIsBetter = true }) {
     if (current === null || current === undefined || previous === null || previous === undefined) {
-        return <span className="text-[11px] text-slate-500 font-medium">No prior period baseline</span>;
+        return <span className="text-[11px] text-slate-600 font-medium">No prior period baseline</span>;
     }
     const diff = Number((current - previous).toFixed(1));
     if (Math.abs(diff) < 0.5) {
@@ -19,7 +19,7 @@ function DeltaBadge({ current, previous, suffix = '%', higherIsBetter = true }) 
 
 function SlaPill({ pct }) {
     if (pct === null || pct === undefined) {
-        return <span className="text-xs text-slate-500 font-mono">—</span>;
+        return <span className="text-xs text-slate-600 font-mono">-</span>;
     }
     let tone = 'bg-emerald-50 text-emerald-800 border-emerald-200';
     if (pct < 70) tone = 'bg-rose-50 text-rose-800 border-rose-200';
@@ -33,10 +33,8 @@ function SlaPill({ pct }) {
 
 export default function QmoOverviewPanel({
     overview,
-    wards = [],
     filters,
     loading = false,
-    onFilterChange,
     onFlagVariance,
     onNavigateTab,
 }) {
@@ -48,6 +46,19 @@ export default function QmoOverviewPanel({
     const dailyTrend = useMemo(() => overview?.dailyTrend || [], [overview?.dailyTrend]);
 
     const [hoveredDay, setHoveredDay] = useState(null);
+    const [selectedDay, setSelectedDay] = useState(null);
+    const [activeBarIndex, setActiveBarIndex] = useState(0);
+    const barRefs = useRef([]);
+
+    useEffect(() => {
+        if (dailyTrend.length > 0) {
+            setActiveBarIndex((prev) => (prev < dailyTrend.length ? prev : dailyTrend.length - 1));
+        } else {
+            setActiveBarIndex(0);
+        }
+        setSelectedDay(null);
+        setHoveredDay(null);
+    }, [dailyTrend]);
 
     const maxRoutedDay = useMemo(
         () => Math.max(...dailyTrend.map((d) => d.routed || 0), 1),
@@ -62,106 +73,47 @@ export default function QmoOverviewPanel({
     const routingTat = kpis.routing_tat || {};
     const e2eTat = kpis.end_to_end_tat || {};
     const openCapaCount = (kpis.variances?.open ?? 0) + (kpis.variances?.under_review ?? 0);
+    const activeDay = hoveredDay || selectedDay;
+
+    const handleBarKeyDown = (e, idx) => {
+        if (dailyTrend.length === 0) return;
+        let nextIndex = null;
+        if (e.key === 'ArrowRight') nextIndex = Math.min(dailyTrend.length - 1, idx + 1);
+        else if (e.key === 'ArrowLeft') nextIndex = Math.max(0, idx - 1);
+        else if (e.key === 'Home') nextIndex = 0;
+        else if (e.key === 'End') nextIndex = dailyTrend.length - 1;
+
+        if (nextIndex !== null) {
+            e.preventDefault();
+            setActiveBarIndex(nextIndex);
+            setHoveredDay(dailyTrend[nextIndex]);
+            barRefs.current[nextIndex]?.focus();
+        }
+    };
+
+    const buildFlagPayload = (sc) => ({
+        enccode: sc.enccode,
+        hospital_number: sc.hospital_number,
+        patient_name: sc.patient_name,
+        room_ward: sc.room_ward,
+        department: sc.pending_departments[0] || sc.room_ward,
+        category: 'SLA Breach',
+        severity: sc.is_critical_stall ? 'Critical' : 'High',
+        summary: `Stalled clearance (${sc.elapsed_formatted}) waiting on ${sc.pending_departments.join(', ')}`,
+    });
 
     return (
-        <div className="space-y-5">
-            {/* TOP UNIFIED COMMAND & KPI SURFACE */}
-            <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-                {/* Header & Filter Bar */}
-                <div className="px-5 py-4 border-b border-slate-200 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
-                    <div className="min-w-0">
-                        <div className="flex items-center gap-2.5 flex-wrap">
-                            <h1 className="text-lg font-extrabold text-slate-900 tracking-tight">
-                                Quality Management Overview
-                            </h1>
-                            {loading && (
-                                <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-teal-50 border border-teal-200 text-[11px] font-bold text-teal-800">
-                                    Updating...
-                                </span>
-                            )}
-                        </div>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                            SLA compliance, discharge stage timing, delay root causes, and active stalled queues
-                        </p>
-                    </div>
-
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 shrink-0">
-                        <div>
-                            <label htmlFor="qmo-filter-window" className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                                Window
-                            </label>
-                            <select
-                                id="qmo-filter-window"
-                                value={filters.days}
-                                onChange={(e) => onFilterChange({ days: Number(e.target.value) })}
-                                className="w-full rounded-lg border-slate-300 bg-slate-50 py-1.5 pl-2.5 pr-7 text-xs font-bold text-slate-800 focus:border-teal-600 focus:ring-teal-600"
-                            >
-                                <option value={7}>Last 7 Days</option>
-                                <option value={14}>Last 14 Days</option>
-                                <option value={30}>Last 30 Days</option>
-                                <option value={90}>Last 90 Days</option>
-                            </select>
-                        </div>
-
-                        <div>
-                            <label htmlFor="qmo-filter-station-sla" className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                                Station SLA
-                            </label>
-                            <select
-                                id="qmo-filter-station-sla"
-                                value={filters.sla_target}
-                                onChange={(e) => onFilterChange({ sla_target: Number(e.target.value) })}
-                                className="w-full rounded-lg border-slate-300 bg-slate-50 py-1.5 pl-2.5 pr-7 text-xs font-bold text-slate-800 focus:border-teal-600 focus:ring-teal-600"
-                            >
-                                <option value={15}>15 mins</option>
-                                <option value={30}>30 mins</option>
-                                <option value={45}>45 mins</option>
-                                <option value={60}>60 mins</option>
-                            </select>
-                        </div>
-
-                        <div>
-                            <label htmlFor="qmo-filter-e2e-sla" className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                                End-to-End SLA
-                            </label>
-                            <select
-                                id="qmo-filter-e2e-sla"
-                                value={filters.e2e_sla}
-                                onChange={(e) => onFilterChange({ e2e_sla: Number(e.target.value) })}
-                                className="w-full rounded-lg border-slate-300 bg-slate-50 py-1.5 pl-2.5 pr-7 text-xs font-bold text-slate-800 focus:border-teal-600 focus:ring-teal-600"
-                            >
-                                <option value={45}>45 mins</option>
-                                <option value={60}>60 mins</option>
-                                <option value={90}>90 mins</option>
-                                <option value={120}>120 mins</option>
-                            </select>
-                        </div>
-
-                        <div>
-                            <label htmlFor="qmo-filter-ward" className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                                Originating Ward
-                            </label>
-                            <select
-                                id="qmo-filter-ward"
-                                value={filters.ward}
-                                onChange={(e) => onFilterChange({ ward: e.target.value })}
-                                className="w-full rounded-lg border-slate-300 bg-slate-50 py-1.5 pl-2.5 pr-7 text-xs font-bold text-slate-800 focus:border-teal-600 focus:ring-teal-600"
-                            >
-                                <option value="all">All Wards</option>
-                                {wards.map((w) => (
-                                    <option key={w} value={w}>{w}</option>
-                                ))}
-                            </select>
-                        </div>
-                    </div>
-                </div>
-
-                {/* Unified 4-Column Executive KPI Strip */}
+        <div className={`space-y-6 transition-opacity duration-150 ${loading ? 'opacity-65' : 'opacity-100'}`}>
+            {/* BAND 1: UNIFIED 4-COLUMN EXECUTIVE KPI STRIP */}
+            <section
+                aria-label="Executive SLA and queue indicators"
+                className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden"
+            >
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
                     {/* KPI 1: Station SLA */}
                     <div className="p-4 sm:p-5 flex flex-col justify-between gap-2">
                         <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
                                 Station SLA (&le;{filters.sla_target}m)
                             </span>
                             <SlaPill pct={kpis.cost_center_sla_rate} />
@@ -170,9 +122,9 @@ export default function QmoOverviewPanel({
                             <div className="text-2xl font-extrabold text-slate-900 font-mono tabular-nums leading-tight">
                                 {kpis.cost_center_sla_rate !== null && kpis.cost_center_sla_rate !== undefined
                                     ? `${kpis.cost_center_sla_rate}%`
-                                    : '—'}
+                                    : '-'}
                             </div>
-                            <div className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
+                            <div className="text-xs text-slate-600 mt-0.5 font-mono tabular-nums">
                                 {kpis.cost_center_sla_measured ?? 0} measured sign-offs
                             </div>
                         </div>
@@ -184,7 +136,7 @@ export default function QmoOverviewPanel({
                     {/* KPI 2: End-to-End SLA */}
                     <div className="p-4 sm:p-5 flex flex-col justify-between gap-2">
                         <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
                                 End-to-End (&le;{filters.e2e_sla}m)
                             </span>
                             <SlaPill pct={kpis.end_to_end_sla_rate} />
@@ -192,12 +144,12 @@ export default function QmoOverviewPanel({
                         <div>
                             <div className="flex items-baseline gap-1.5">
                                 <span className="text-2xl font-extrabold text-slate-900 font-mono tabular-nums leading-tight">
-                                    {e2eTat.median_formatted || '—'}
+                                    {e2eTat.median_formatted || '-'}
                                 </span>
-                                <span className="text-xs font-semibold text-slate-500">median</span>
+                                <span className="text-xs font-semibold text-slate-600">median</span>
                             </div>
-                            <div className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
-                                P90 {e2eTat.p90_formatted || '—'} &middot; {kpis.end_to_end_sla_measured ?? 0} archived
+                            <div className="text-xs text-slate-600 mt-0.5 font-mono tabular-nums">
+                                P90 {e2eTat.p90_formatted || '-'} &middot; {kpis.end_to_end_sla_measured ?? 0} archived
                             </div>
                         </div>
                         <div className="pt-2 border-t border-slate-100">
@@ -208,7 +160,7 @@ export default function QmoOverviewPanel({
                     {/* KPI 3: Routing Volume & Integrity */}
                     <div className="p-4 sm:p-5 flex flex-col justify-between gap-2">
                         <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
                                 Volume &amp; Integrity
                             </span>
                             <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 font-mono tabular-nums">
@@ -218,14 +170,14 @@ export default function QmoOverviewPanel({
                         <div>
                             <div className="flex items-baseline gap-1.5">
                                 <span className="text-2xl font-extrabold text-slate-900 font-mono tabular-nums leading-tight">
-                                    {routingTat.median_formatted || '—'}
+                                    {routingTat.median_formatted || '-'}
                                 </span>
-                                <span className="text-xs font-semibold text-slate-500">routing med</span>
+                                <span className="text-xs font-semibold text-slate-600">routing med</span>
                             </div>
                             <div className="text-xs text-slate-600 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono tabular-nums">
-                                <span>Comp {kpis.completion_rate ?? '—'}%</span>
+                                <span>Comp {kpis.completion_rate ?? '-'}%</span>
                                 <span className="text-slate-300">/</span>
-                                <span className="text-amber-700 font-semibold">Reroute {kpis.rerouted_count ?? 0}</span>
+                                <span className="text-amber-800 font-semibold">Reroute {kpis.rerouted_count ?? 0}</span>
                                 <span className="text-slate-300">/</span>
                                 <span className="text-rose-700 font-semibold">Cancel {kpis.cancelled_count ?? 0}</span>
                             </div>
@@ -234,7 +186,7 @@ export default function QmoOverviewPanel({
                             <button
                                 type="button"
                                 onClick={() => onNavigateTab('audit')}
-                                className="text-[11px] font-bold text-teal-700 hover:text-teal-900 focus:outline-none focus-visible:underline"
+                                className="text-[11px] font-bold text-teal-700 hover:text-teal-900 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
                             >
                                 Inspect audit trail &rarr;
                             </button>
@@ -244,15 +196,15 @@ export default function QmoOverviewPanel({
                     {/* KPI 4: Stalled & Open CAPA */}
                     <div className="p-4 sm:p-5 flex flex-col justify-between gap-2">
                         <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
                                 Stalled &amp; CAPA
                             </span>
                             {(kpis.stalled_over_2h > 0 || (kpis.variances?.overdue ?? 0) > 0) ? (
-                                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
+                                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-800 border border-rose-200">
                                     Attention
                                 </span>
                             ) : (
-                                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
                                     Nominal
                                 </span>
                             )}
@@ -263,17 +215,17 @@ export default function QmoOverviewPanel({
                                     <span className="text-2xl font-extrabold text-slate-900 font-mono tabular-nums leading-tight">
                                         {kpis.stalled_over_2h ?? 0}
                                     </span>
-                                    <span className="text-xs font-semibold text-slate-500">stalled</span>
+                                    <span className="text-xs font-semibold text-slate-600">stalled</span>
                                 </div>
                                 <span className="text-slate-300 text-sm">/</span>
                                 <div className="flex items-baseline gap-1">
                                     <span className="text-2xl font-extrabold text-amber-700 font-mono tabular-nums leading-tight">
                                         {openCapaCount}
                                     </span>
-                                    <span className="text-xs font-semibold text-slate-500">CAPA</span>
+                                    <span className="text-xs font-semibold text-slate-600">CAPA</span>
                                 </div>
                             </div>
-                            <div className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
+                            <div className="text-xs text-slate-600 mt-0.5 font-mono tabular-nums">
                                 {kpis.stalled_over_24h ?? 0} &gt;24h critical &middot; {kpis.variances?.overdue ?? 0} overdue
                             </div>
                         </div>
@@ -281,7 +233,7 @@ export default function QmoOverviewPanel({
                             <button
                                 type="button"
                                 onClick={() => onNavigateTab('variances')}
-                                className="text-[11px] font-bold text-teal-700 hover:text-teal-900 focus:outline-none focus-visible:underline"
+                                className="text-[11px] font-bold text-teal-700 hover:text-teal-900 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
                             >
                                 Open CAPA log &rarr;
                             </button>
@@ -290,19 +242,147 @@ export default function QmoOverviewPanel({
                 </div>
             </section>
 
-            {/* BAND 2: END-TO-END DISCHARGE STAGE PIPELINE (Flat 3-Column Strip, Zero Nested Cards) */}
+            {/* BAND 2: STALLED ACTIVE CLEARANCES (>=60m) - PROMOTED FOR FIRST-MINUTE TRIAGE */}
             <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
                 <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
                     <div>
-                        <h2 className="text-sm font-extrabold text-slate-900 tracking-tight">
+                        <h2 id="qmo-stalled-heading" className="text-base font-bold text-slate-900 tracking-tight">
+                            Stalled Active Clearances (&ge;60m)
+                        </h2>
+                        <p className="text-xs text-slate-600 mt-0.5">
+                            Longest-waiting active patients needing immediate unit follow-up or CAPA review
+                        </p>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                        <span className="text-[11px] font-mono font-bold text-slate-600 tabular-nums">
+                            {stalledCases.length} shown
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => onNavigateTab('routing')}
+                            className="text-[11px] font-bold text-teal-700 hover:text-teal-900 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                        >
+                            Open Live Queue &rarr;
+                        </button>
+                    </div>
+                </div>
+
+                {stalledCases.length === 0 ? (
+                    <div className="px-5 py-3.5 bg-emerald-50/70 text-xs text-emerald-900 font-semibold">
+                        No active clearances stalled for 60+ minutes.
+                    </div>
+                ) : (
+                    <>
+                        {/* Desktop / Tablet Table */}
+                        <div className="hidden md:block overflow-x-auto max-h-[340px]">
+                            <table aria-labelledby="qmo-stalled-heading" className="min-w-full divide-y divide-slate-200 text-xs">
+                                <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-600 sticky top-0 z-10">
+                                    <tr>
+                                        <th scope="col" className="px-4 py-2.5 text-left">Patient &amp; Ward</th>
+                                        <th scope="col" className="px-3 py-2.5 text-left">Waiting On</th>
+                                        <th scope="col" className="px-3 py-2.5 text-right">Elapsed</th>
+                                        <th scope="col" className="px-4 py-2.5 text-right">Action</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100 bg-white">
+                                    {stalledCases.map((sc) => (
+                                        <tr key={sc.enccode} className="hover:bg-slate-50/70 align-top">
+                                            <td className="px-4 py-3">
+                                                <div className="font-bold text-slate-900">{sc.patient_name}</div>
+                                                <div className="text-[11px] text-slate-600 font-mono tabular-nums">
+                                                    #{sc.hospital_number} &middot; <span className="font-sans">{sc.room_ward}</span>
+                                                </div>
+                                            </td>
+                                            <td className="px-3 py-3 max-w-md">
+                                                <div className="font-semibold text-slate-800">
+                                                    {sc.pending_departments.join(', ') || 'Pending recalculation'}
+                                                </div>
+                                                {sc.pending_remarks.length > 0 && (
+                                                    <div className="text-[11px] text-amber-900 mt-0.5 leading-relaxed">
+                                                        {sc.pending_remarks.map((r) => `${r.department}: ${r.remarks}`).join(' | ')}
+                                                    </div>
+                                                )}
+                                            </td>
+                                            <td className="px-3 py-3 text-right whitespace-nowrap">
+                                                <span className={`inline-flex px-2 py-0.5 rounded-full border text-[11px] font-mono font-bold tabular-nums ${
+                                                    sc.is_critical_stall
+                                                        ? 'bg-rose-50 text-rose-800 border-rose-200'
+                                                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                                                }`}>
+                                                    {sc.elapsed_formatted}
+                                                </span>
+                                            </td>
+                                            <td className="px-4 py-3 text-right whitespace-nowrap">
+                                                <button
+                                                    type="button"
+                                                    aria-label={`Flag CAPA for ${sc.patient_name}`}
+                                                    onClick={() => onFlagVariance(buildFlagPayload(sc))}
+                                                    className="px-3 py-1.5 min-h-[32px] rounded-lg bg-white border border-slate-300 text-[11px] font-bold text-slate-700 hover:bg-teal-50 hover:text-teal-800 hover:border-teal-300 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                                                >
+                                                    Flag CAPA
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+
+                        {/* Mobile Stacked Cards */}
+                        <ul className="md:hidden divide-y divide-slate-100 max-h-[360px] overflow-y-auto">
+                            {stalledCases.map((sc) => (
+                                <li key={sc.enccode} className="p-4 space-y-2">
+                                    <div className="flex items-start justify-between gap-2">
+                                        <div className="min-w-0">
+                                            <div className="text-sm font-bold text-slate-900">{sc.patient_name}</div>
+                                            <div className="text-xs text-slate-600 font-mono tabular-nums">
+                                                #{sc.hospital_number} &middot; <span className="font-sans">{sc.room_ward}</span>
+                                            </div>
+                                        </div>
+                                        <span className={`shrink-0 inline-flex px-2 py-0.5 rounded-full border text-[11px] font-mono font-bold tabular-nums ${
+                                            sc.is_critical_stall
+                                                ? 'bg-rose-50 text-rose-800 border-rose-200'
+                                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                                        }`}>
+                                            {sc.elapsed_formatted}
+                                        </span>
+                                    </div>
+                                    <div className="text-xs font-semibold text-slate-800">
+                                        Waiting on: {sc.pending_departments.join(', ') || 'Pending recalculation'}
+                                    </div>
+                                    {sc.pending_remarks.length > 0 && (
+                                        <div className="text-xs text-amber-900 leading-relaxed">
+                                            {sc.pending_remarks.map((r) => `${r.department}: ${r.remarks}`).join(' | ')}
+                                        </div>
+                                    )}
+                                    <button
+                                        type="button"
+                                        aria-label={`Flag CAPA for ${sc.patient_name}`}
+                                        onClick={() => onFlagVariance(buildFlagPayload(sc))}
+                                        className="w-full py-2 px-3 min-h-[36px] rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-700 hover:bg-teal-50 hover:text-teal-800 hover:border-teal-300 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                                    >
+                                        Flag CAPA
+                                    </button>
+                                </li>
+                            ))}
+                        </ul>
+                    </>
+                )}
+            </section>
+
+            {/* BAND 3: END-TO-END DISCHARGE STAGE PIPELINE */}
+            <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h2 className="text-base font-bold text-slate-900 tracking-tight">
                             End-to-End Discharge Stage Timing
                         </h2>
-                        <p className="text-xs text-slate-500">
+                        <p className="text-xs text-slate-600 mt-0.5">
                             Pinpoints whether delay comes from ward initiation, cost center sign-offs, or Billing F07 handoff
                         </p>
                     </div>
-                    <span className="text-[11px] font-mono tabular-nums text-slate-500">
-                        Active routing right now: <strong className="text-slate-800">{kpis.active_routing_count ?? 0}</strong>
+                    <span className="text-[11px] font-mono tabular-nums text-slate-600">
+                        Active routing right now: <strong className="text-slate-900">{kpis.active_routing_count ?? 0}</strong>
                     </span>
                 </div>
 
@@ -320,38 +400,37 @@ export default function QmoOverviewPanel({
                         return (
                             <div key={st.stage} className="p-4 sm:p-5 flex flex-col justify-between gap-3">
                                 <div>
-                                    <div className="flex items-center justify-between gap-2 mb-1">
-                                        <span className="text-[11px] font-bold uppercase tracking-wider text-teal-700">
-                                            Stage {idx + 1} of 3
-                                        </span>
-                                        <span className="text-[11px] font-mono text-slate-500 tabular-nums">
-                                            n={st.count}
+                                    <div className="flex items-baseline justify-between gap-2">
+                                        <h3 className="text-sm font-bold text-slate-900">{st.stage}</h3>
+                                        <span className="text-[11px] font-mono text-slate-600 tabular-nums shrink-0">
+                                            Stage {idx + 1}/3 &middot; n={st.count}
                                         </span>
                                     </div>
-                                    <h3 className="text-sm font-bold text-slate-900">{st.stage}</h3>
-                                    <p className="text-xs text-slate-500 mt-0.5">{st.subtitle}</p>
+                                    <p className="text-xs text-slate-600 mt-0.5">{st.subtitle}</p>
                                 </div>
 
                                 <div className="space-y-2.5">
                                     <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
                                         <div
-                                            className={`h-full rounded-full ${barTone} transition-all`}
+                                            className={`h-full rounded-full ${barTone} transition-[width,background-color] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none`}
                                             style={{ width: `${sharePct}%` }}
                                         />
                                     </div>
 
-                                    <div className="grid grid-cols-3 gap-2 pt-1">
-                                        <div>
-                                            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Median</div>
-                                            <div className="text-base font-extrabold text-slate-900 font-mono tabular-nums">{st.median_formatted}</div>
+                                    <div className="flex items-end justify-between gap-3 pt-1">
+                                        <div className="flex items-baseline gap-4">
+                                            <div>
+                                                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Median</div>
+                                                <div className="text-lg font-extrabold text-slate-900 font-mono tabular-nums">{st.median_formatted}</div>
+                                            </div>
+                                            <div>
+                                                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">P90</div>
+                                                <div className="text-lg font-extrabold text-amber-700 font-mono tabular-nums">{st.p90_formatted}</div>
+                                            </div>
                                         </div>
-                                        <div>
-                                            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">P90</div>
-                                            <div className="text-base font-extrabold text-amber-700 font-mono tabular-nums">{st.p90_formatted}</div>
-                                        </div>
-                                        <div>
+                                        <div className="text-right">
                                             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Avg</div>
-                                            <div className="text-base font-extrabold text-slate-700 font-mono tabular-nums">{st.avg_formatted}</div>
+                                            <div className="text-sm font-semibold text-slate-600 font-mono tabular-nums">{st.avg_formatted}</div>
                                         </div>
                                     </div>
                                 </div>
@@ -361,54 +440,70 @@ export default function QmoOverviewPanel({
                 </div>
             </section>
 
-            {/* BAND 3: TREND CHART (7/12) + SEGMENT BREAKDOWN TABLE (5/12) */}
-            <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
+            {/* BAND 4A: TREND CHART (7/12) + SEGMENT BREAKDOWN TABLE (5/12) */}
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
                 {/* Daily Volume & SLA Trend */}
                 <section className="xl:col-span-7 bg-white rounded-xl border border-slate-200 shadow-sm p-5 flex flex-col justify-between">
-                    <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
-                        <div>
-                            <h2 className="text-sm font-extrabold text-slate-900 tracking-tight">
+                    <div className="space-y-1.5 mb-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h2 className="text-base font-bold text-slate-900 tracking-tight">
                                 Daily Volume &amp; Routing SLA Trend
                             </h2>
-                            <p className="text-xs text-slate-500 mt-0.5">
-                                {hoveredDay
-                                    ? `${hoveredDay.label}: ${hoveredDay.routed} routed, ${hoveredDay.completed} completed, median ${hoveredDay.median_routing_minutes ?? '—'}m, SLA ${hoveredDay.routing_sla_pct ?? '—'}%`
-                                    : `Bar height = daily routed volume; color = % cleared within ${filters.sla_target}m`}
-                            </p>
+                            <div className="flex items-center gap-3 text-[11px] font-mono tabular-nums text-slate-600 shrink-0">
+                                <span>Peak: <strong className="text-slate-900">{maxRoutedDay}</strong>/day</span>
+                            </div>
                         </div>
 
-                        <div className="flex items-center gap-3 text-[11px] font-mono tabular-nums text-slate-600 shrink-0">
-                            <span>Peak: <strong className="text-slate-900">{maxRoutedDay}</strong>/day</span>
+                        {/* Fixed-height readout slot prevents header layout shift on hover/focus */}
+                        <div className="min-h-[22px] flex items-center justify-between gap-2">
+                            <p role="status" aria-live="polite" className="text-xs text-slate-600 truncate">
+                                {activeDay
+                                    ? `${activeDay.label}: ${activeDay.routed} routed, ${activeDay.completed} completed, median ${activeDay.median_routing_minutes ?? '-'}m, SLA ${activeDay.routing_sla_pct ?? '-'}%`
+                                    : `Bar height = daily routed volume; color = % cleared within ${filters.sla_target}m (arrow keys or tap bar to inspect)`}
+                            </p>
+                            {selectedDay && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSelectedDay(null)}
+                                    className="shrink-0 text-[11px] font-bold text-teal-700 hover:text-teal-900 underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 rounded"
+                                >
+                                    Clear pin
+                                </button>
+                            )}
                         </div>
                     </div>
 
                     {dailyTrend.length === 0 ? (
-                        <div className="flex-1 flex items-center justify-center py-12 text-xs text-slate-500 italic">
+                        <div className="flex-1 flex items-center justify-center py-12 text-sm text-slate-600 italic">
                             No daily routing data recorded in this window.
                         </div>
                     ) : (
                         <div className="flex-1 flex flex-col justify-end">
                             <div className="flex gap-2.5 items-stretch">
                                 {/* Y-Axis Scale */}
-                                <div className="flex flex-col justify-between text-[11px] font-mono tabular-nums text-slate-500 py-1 select-none w-7 text-right shrink-0">
+                                <div className="flex flex-col justify-between text-[11px] font-mono tabular-nums text-slate-600 py-1 select-none w-7 text-right shrink-0">
                                     <span>{maxRoutedDay}</span>
                                     <span>{Math.round(maxRoutedDay / 2)}</span>
                                     <span>0</span>
                                 </div>
 
-                                {/* Chart Plot Area */}
-                                <div className="flex-1 relative border-b border-l border-slate-200 px-1.5 h-48 flex items-end gap-1">
-                                    {/* Midline guide */}
+                                {/* Chart Plot Area (roving tabindex for arrow-key navigation) */}
+                                <div
+                                    role="group"
+                                    aria-label="Daily routed volume and SLA trend bars"
+                                    className="flex-1 relative border-b border-l border-slate-200 px-1.5 h-48 flex items-end gap-[2px]"
+                                >
                                     <div
                                         className="absolute inset-x-0 top-1/2 border-t border-dashed border-slate-200 pointer-events-none"
                                         aria-hidden="true"
                                     />
 
-                                    {dailyTrend.map((day) => {
+                                    {dailyTrend.map((day, idx) => {
                                         const barPct = day.routed > 0
                                             ? Math.max(8, Math.round((day.routed / maxRoutedDay) * 100))
                                             : 2;
                                         const slaPct = day.routing_sla_pct;
+                                        const isPinned = selectedDay?.date === day.date;
                                         const barColor = day.routed === 0
                                             ? 'bg-slate-200'
                                             : slaPct === null
@@ -422,16 +517,26 @@ export default function QmoOverviewPanel({
                                         return (
                                             <button
                                                 key={day.date}
+                                                ref={(el) => { barRefs.current[idx] = el; }}
                                                 type="button"
+                                                tabIndex={idx === activeBarIndex ? 0 : -1}
+                                                aria-pressed={isPinned}
                                                 onMouseEnter={() => setHoveredDay(day)}
-                                                onFocus={() => setHoveredDay(day)}
                                                 onMouseLeave={() => setHoveredDay(null)}
+                                                onFocus={() => {
+                                                    setActiveBarIndex(idx);
+                                                    setHoveredDay(day);
+                                                }}
                                                 onBlur={() => setHoveredDay(null)}
+                                                onClick={() => setSelectedDay((prev) => (prev?.date === day.date ? null : day))}
+                                                onKeyDown={(e) => handleBarKeyDown(e, idx)}
                                                 aria-label={`${day.label}: ${day.routed} routed, SLA ${slaPct ?? 'N/A'}%`}
-                                                className="relative z-10 flex-1 h-full flex items-end justify-center focus:outline-none group"
+                                                className="relative z-10 flex-1 h-full flex items-end justify-center rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 group"
                                             >
                                                 <div
-                                                    className={`w-full max-w-[26px] rounded-t transition-colors ${barColor}`}
+                                                    className={`w-full max-w-[26px] rounded-t transition-[height,background-color] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${barColor} ${
+                                                        isPinned ? 'ring-2 ring-slate-900 ring-offset-1' : ''
+                                                    }`}
                                                     style={{ height: `${barPct}%` }}
                                                 />
                                             </button>
@@ -440,7 +545,7 @@ export default function QmoOverviewPanel({
                                 </div>
                             </div>
 
-                            <div className="flex justify-between text-[11px] font-mono text-slate-500 mt-2 pl-9">
+                            <div className="flex justify-between text-[11px] font-mono tabular-nums text-slate-600 mt-2 pl-9">
                                 <span>{dailyTrend[0]?.label}</span>
                                 <span>{dailyTrend[Math.floor(dailyTrend.length / 2)]?.label}</span>
                                 <span>{dailyTrend[dailyTrend.length - 1]?.label}</span>
@@ -448,7 +553,7 @@ export default function QmoOverviewPanel({
 
                             <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap gap-x-5 gap-y-1.5 text-[11px] text-slate-600">
                                 <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-teal-600" /> &ge;85% SLA</span>
-                                <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-amber-500" /> 70–84% SLA</span>
+                                <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-amber-500" /> 70-84% SLA</span>
                                 <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-rose-500" /> &lt;70% SLA</span>
                                 <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-slate-300" /> Pending / None</span>
                             </div>
@@ -456,18 +561,16 @@ export default function QmoOverviewPanel({
                     )}
                 </section>
 
-                {/* Shift, Day Type, and Stream Breakdown (Clean Tabular Alignment) */}
+                {/* Shift, Day Type, and Stream Breakdown */}
                 <section className="xl:col-span-5 bg-white rounded-xl border border-slate-200 shadow-sm p-5 flex flex-col justify-between">
                     <div>
-                        <div className="flex items-center justify-between gap-2 mb-3">
-                            <div>
-                                <h2 className="text-sm font-extrabold text-slate-900 tracking-tight">
-                                    Shift &amp; Stream Breakdown
-                                </h2>
-                                <p className="text-xs text-slate-500 mt-0.5">
-                                    Routing turnaround across operational windows
-                                </p>
-                            </div>
+                        <div className="mb-3">
+                            <h2 className="text-base font-bold text-slate-900 tracking-tight">
+                                Shift &amp; Stream Breakdown
+                            </h2>
+                            <p className="text-xs text-slate-600 mt-0.5">
+                                Routing turnaround across operational windows
+                            </p>
                         </div>
 
                         <div className="divide-y divide-slate-200">
@@ -477,18 +580,22 @@ export default function QmoOverviewPanel({
                                 { title: 'By Patient Stream', rows: breakdowns.by_stream || [] },
                             ].map((group, gIdx) => (
                                 <div key={group.title} className={gIdx === 0 ? 'pb-3' : 'py-3'}>
-                                    <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                                    <div className="flex items-center justify-between gap-3 text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1.5">
                                         <span>{group.title}</span>
-                                        <span className="font-mono">Count &middot; Med &middot; P90</span>
+                                        <div className="font-mono shrink-0 flex items-center gap-2 text-right">
+                                            <span className="w-10">Cnt</span>
+                                            <span className="w-14">Med</span>
+                                            <span className="w-14">P90</span>
+                                        </div>
                                     </div>
                                     <div className="divide-y divide-slate-100">
                                         {group.rows.map((r) => (
                                             <div key={r.key} className="py-1.5 flex items-center justify-between gap-3 text-xs">
-                                                <span className="font-semibold text-slate-700 truncate">{r.label}</span>
+                                                <span className="font-semibold text-slate-800 truncate">{r.label}</span>
                                                 <div className="font-mono tabular-nums shrink-0 flex items-center gap-2 text-right">
-                                                    <span className="text-slate-500 w-9">{r.count}</span>
-                                                    <span className="font-bold text-slate-900 w-12">{r.median_routing_formatted}</span>
-                                                    <span className="text-amber-700 w-12">{r.p90_routing_formatted}</span>
+                                                    <span className="text-slate-600 w-10">{r.count}</span>
+                                                    <span className="font-bold text-slate-900 w-14">{r.median_routing_formatted}</span>
+                                                    <span className="text-amber-700 font-semibold w-14">{r.p90_routing_formatted}</span>
                                                 </div>
                                             </div>
                                         ))}
@@ -500,144 +607,59 @@ export default function QmoOverviewPanel({
                 </section>
             </div>
 
-            {/* BAND 4: DELAY ROOT-CAUSE ANALYSIS (5/12) + STALLED ACTIVE CLEARANCES (7/12) */}
-            <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-                {/* Delay Root-Cause Breakdown */}
-                <section className="xl:col-span-5 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-                    <div className="px-5 py-3.5 border-b border-slate-200">
-                        <h2 className="text-sm font-extrabold text-slate-900 tracking-tight">
+            {/* BAND 4B: DELAY ROOT-CAUSE ANALYSIS (Full-Width 2-Column Grid) */}
+            <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h2 className="text-base font-bold text-slate-900 tracking-tight">
                             Delay Root-Cause Analysis
                         </h2>
-                        <p className="text-xs text-slate-500 mt-0.5">
+                        <p className="text-xs text-slate-600 mt-0.5">
                             Classified from {rootCause.total_remarks} active pending &amp; cleared remarks
                         </p>
                     </div>
+                </div>
 
-                    {rootCause.categories.length === 0 ? (
-                        <div className="p-6 text-xs text-slate-500 italic text-center">
-                            No pending or clearance remarks recorded in this period.
-                        </div>
-                    ) : (
-                        <div className="divide-y divide-slate-100">
-                            {rootCause.categories.map((cat) => (
-                                <div key={cat.category} className="px-5 py-3.5 space-y-2">
-                                    <div className="flex items-center justify-between text-xs font-bold">
-                                        <span className="text-slate-900">{cat.category}</span>
-                                        <span className="font-mono tabular-nums text-slate-700">
-                                            {cat.count} <span className="text-slate-500 font-medium">({cat.percentage}%)</span>
-                                        </span>
-                                    </div>
-                                    <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                                        <div
-                                            className="h-full bg-amber-500 rounded-full"
-                                            style={{ width: `${Math.max(4, cat.percentage)}%` }}
-                                        />
-                                    </div>
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                        {cat.top_departments.map((d) => (
-                                            <span key={d} className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                                                {d}
-                                            </span>
-                                        ))}
-                                        {cat.samples?.[0] && (
-                                            <span className="text-[11px] text-slate-500 italic truncate max-w-full">
-                                                &ldquo;{cat.samples[0]}&rdquo;
-                                            </span>
-                                        )}
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    )}
-                </section>
-
-                {/* Stalled Active Clearances */}
-                <section className="xl:col-span-7 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-                    <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
-                        <div>
-                            <h2 className="text-sm font-extrabold text-slate-900 tracking-tight">
-                                Stalled Active Clearances (&ge;60m)
-                            </h2>
-                            <p className="text-xs text-slate-500 mt-0.5">
-                                Longest-waiting active patients needing follow-up or CAPA review
-                            </p>
-                        </div>
-                        <span className="text-[11px] font-mono font-bold text-slate-600 tabular-nums">
-                            {stalledCases.length} shown
-                        </span>
+                {rootCause.categories.length === 0 ? (
+                    <div className="p-6 text-sm text-slate-600 italic text-center">
+                        No pending or clearance remarks recorded in this period.
                     </div>
-
-                    {stalledCases.length === 0 ? (
-                        <div className="p-6">
-                            <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-4 text-center font-semibold">
-                                No active clearances stalled for 60+ minutes.
-                            </div>
-                        </div>
-                    ) : (
-                        <div className="overflow-x-auto max-h-[420px]">
-                            <table className="min-w-full divide-y divide-slate-200 text-xs">
-                                <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500 sticky top-0">
-                                    <tr>
-                                        <th className="px-4 py-2.5 text-left">Patient &amp; Ward</th>
-                                        <th className="px-3 py-2.5 text-left">Waiting On</th>
-                                        <th className="px-3 py-2.5 text-right">Elapsed</th>
-                                        <th className="px-4 py-2.5 text-right">Action</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100 bg-white">
-                                    {stalledCases.map((sc) => (
-                                        <tr key={sc.enccode} className="hover:bg-slate-50/70 align-top">
-                                            <td className="px-4 py-3">
-                                                <div className="font-bold text-slate-900">{sc.patient_name}</div>
-                                                <div className="text-[11px] text-slate-500 font-mono">
-                                                    #{sc.hospital_number} &middot; <span className="font-sans">{sc.room_ward}</span>
-                                                </div>
-                                            </td>
-                                            <td className="px-3 py-3 max-w-xs">
-                                                <div className="font-semibold text-slate-800">
-                                                    {sc.pending_departments.join(', ') || 'Pending recalculation'}
-                                                </div>
-                                                {sc.pending_remarks.length > 0 && (
-                                                    <div className="text-[11px] text-amber-800 mt-0.5">
-                                                        {sc.pending_remarks.map((r) => `${r.department}: ${r.remarks}`).join(' | ')}
-                                                    </div>
-                                                )}
-                                            </td>
-                                            <td className="px-3 py-3 text-right whitespace-nowrap">
-                                                <span className={`inline-flex px-2 py-0.5 rounded-full border text-[11px] font-mono font-bold tabular-nums ${
-                                                    sc.is_critical_stall
-                                                        ? 'bg-rose-50 text-rose-800 border-rose-200'
-                                                        : 'bg-amber-50 text-amber-800 border-amber-200'
-                                                }`}>
-                                                    {sc.elapsed_formatted}
-                                                </span>
-                                            </td>
-                                            <td className="px-4 py-3 text-right whitespace-nowrap">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => onFlagVariance({
-                                                        enccode: sc.enccode,
-                                                        hospital_number: sc.hospital_number,
-                                                        patient_name: sc.patient_name,
-                                                        room_ward: sc.room_ward,
-                                                        department: sc.pending_departments[0] || sc.room_ward,
-                                                        category: 'SLA Breach',
-                                                        severity: sc.is_critical_stall ? 'Critical' : 'High',
-                                                        summary: `Stalled clearance (${sc.elapsed_formatted}) waiting on ${sc.pending_departments.join(', ')}`,
-                                                    })}
-                                                    className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-[11px] font-bold text-slate-700 hover:bg-teal-50 hover:text-teal-800 hover:border-teal-300 transition-colors"
-                                                >
-                                                    Flag CAPA
-                                                </button>
-                                            </td>
-                                        </tr>
+                ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 divide-y divide-slate-100 md:divide-y-0">
+                        {rootCause.categories.map((cat) => (
+                            <div
+                                key={cat.category}
+                                className="px-5 py-4 space-y-2 border-b border-slate-100 md:odd:border-r md:odd:border-slate-100"
+                            >
+                                <div className="flex items-center justify-between text-xs font-bold">
+                                    <span className="text-slate-900">{cat.category}</span>
+                                    <span className="font-mono tabular-nums text-slate-700">
+                                        {cat.count} <span className="text-slate-600 font-medium">({cat.percentage}%)</span>
+                                    </span>
+                                </div>
+                                <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                                    <div
+                                        className="h-full bg-amber-500 rounded-full transition-[width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none"
+                                        style={{ width: `${Math.max(4, cat.percentage)}%` }}
+                                    />
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                    {cat.top_departments.map((d) => (
+                                        <span key={d} className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                                            {d}
+                                        </span>
                                     ))}
-                                </tbody>
-                            </table>
-                        </div>
-                    )}
-                </section>
-            </div>
+                                    {cat.samples?.[0] && (
+                                        <span className="text-[11px] text-slate-600 italic truncate max-w-full">
+                                            &ldquo;{cat.samples[0]}&rdquo;
+                                        </span>
+                                    )}
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                )}
+            </section>
         </div>
     );
 }

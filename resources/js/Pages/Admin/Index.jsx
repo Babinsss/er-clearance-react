@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { Head, Link, router, usePage } from '@inertiajs/react';
+import { DialogTitle } from '@headlessui/react';
 import PortalLayout from '@/Layouts/PortalLayout';
 import TurnaroundChart from '@/Components/TurnaroundChart'; // <-- IMPORTED CHART
 import Modal from '@/Components/Modal';
@@ -78,6 +79,7 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
     const isFirstMount = useRef(true);
     const searchInputRef = useRef(null);
     const toastTimerRef = useRef(null);
+    const printFallbackTimerRef = useRef(null);
 
     const handleEnterDemoMode = () => {
         if (isTogglingDemo) return;
@@ -133,38 +135,6 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
         }));
     };
     
-    // Auto-refresh every 15s to keep active users and clearance queues updated
-    useEffect(() => {
-        const pollInterval = setInterval(() => {
-            router.reload({
-                only: ['staff', 'transactions', 'holidays'],
-                preserveScroll: true,
-                preserveState: true,
-            });
-        }, 15000);
-        return () => clearInterval(pollInterval);
-    }, []);
-
-    // Database Search Debounce when on patients tab (finds archived records from whole database)
-    useEffect(() => {
-        if (isFirstMount.current) {
-            isFirstMount.current = false;
-            return;
-        }
-
-        if (activeTab !== 'patients') return;
-
-        const patientsTerm = (searchTerms.patients || '').trim();
-        const timer = setTimeout(() => {
-            router.get('/admin', 
-                patientsTerm ? { search: patientsTerm } : {},
-                { preserveState: true, preserveScroll: true, only: ['transactions'] }
-            );
-        }, 350);
-
-        return () => clearTimeout(timer);
-    }, [searchTerms.patients, activeTab]);
-
     const activeUsersCount = staff.filter(u => u.is_online).length;
 
     // Staff State
@@ -212,6 +182,69 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
         requires_hdu: false,
     });
     const [isSavingPatient, setIsSavingPatient] = useState(false);
+
+    // Database Search Debounce when on patients tab (finds archived records from whole database)
+    useEffect(() => {
+        if (isFirstMount.current) {
+            isFirstMount.current = false;
+            return;
+        }
+
+        if (activeTab !== 'patients') return;
+
+        const patientsTerm = (searchTerms.patients || '').trim();
+        const timer = setTimeout(() => {
+            router.get('/admin',
+                patientsTerm ? { search: patientsTerm } : {},
+                { preserveState: true, preserveScroll: true, only: ['transactions'] }
+            );
+        }, 350);
+
+        return () => clearTimeout(timer);
+    }, [searchTerms.patients, activeTab]);
+
+    // Auto-refresh every 15s when visible, idle, and viewing live data tabs
+    useEffect(() => {
+        const hasOpenModal = Boolean(
+            isAddUserModalOpen
+            || editingUser
+            || isDeptModalOpen
+            || isHolidayModalOpen
+            || editingPatient
+            || confirmState
+        );
+        const isLiveTab = ['analytics', 'patients', 'staff', 'departments', 'holidays'].includes(activeTab);
+
+        const reloadLiveData = () => {
+            if (document.hidden || hasOpenModal || !isLiveTab) return;
+            router.reload({
+                only: ['staff', 'transactions', 'holidays'],
+                preserveScroll: true,
+                preserveState: true,
+            });
+        };
+
+        const pollInterval = setInterval(reloadLiveData, 15000);
+        const handleVisibilityChange = () => {
+            if (!document.hidden) {
+                reloadLiveData();
+            }
+        };
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+
+        return () => {
+            clearInterval(pollInterval);
+            document.removeEventListener('visibilitychange', handleVisibilityChange);
+        };
+    }, [
+        activeTab,
+        isAddUserModalOpen,
+        editingUser,
+        isDeptModalOpen,
+        isHolidayModalOpen,
+        editingPatient,
+        confirmState,
+    ]);
 
     useEffect(() => {
         setIsAddUserModalOpen(false);
@@ -405,10 +438,18 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
     };
 
     const handlePrintF07 = (enccode) => {
+        clearTimeout(printFallbackTimerRef.current);
         printSeqRef.current += 1;
         setPreparingPrintEnccode(enccode);
         setPrintingF07({ enccode, seq: printSeqRef.current });
+        printFallbackTimerRef.current = setTimeout(() => {
+            setPreparingPrintEnccode(null);
+        }, 6000);
     };
+
+    useEffect(() => {
+        return () => clearTimeout(printFallbackTimerRef.current);
+    }, []);
 
     // --- PATIENT ROUTING HANDLERS ---
     const handleClearAllCostCenters = (id, name) => {
@@ -826,10 +867,84 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
         <PortalLayout>
             <Head title="ICT Admin Portal" />
             
-            <div className="flex flex-col lg:flex-row gap-5 w-full max-w-[1600px] mx-auto p-4 sm:p-5 bg-slate-100 min-h-[calc(100vh-64px)] font-sans">
-                
-                {/* LEFT SIDEBAR */}
-                <div className="bg-slate-900 rounded-xl shadow-sm border border-slate-800 p-4 flex flex-col shrink-0 w-full lg:w-64 lg:self-start lg:sticky lg:top-5 text-white relative overflow-hidden">
+            <div className="flex flex-col lg:flex-row gap-6 w-full max-w-[1600px] mx-auto p-4 sm:p-6 bg-slate-100 min-h-[calc(100vh-64px)] font-sans">
+
+                {/* MOBILE / TABLET HORIZONTAL NAV BAR */}
+                <div className="lg:hidden bg-slate-900 rounded-xl shadow-sm border border-slate-800 p-3.5 text-white space-y-2.5">
+                    <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                            <div className="text-sm font-bold text-white truncate">ICT Admin Portal</div>
+                            <div className="text-xs text-slate-300 truncate">System operations &amp; access</div>
+                        </div>
+                        {isDemoActive ? (
+                            <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                    type="button"
+                                    disabled={isTogglingDemo}
+                                    onClick={handleResetDemoMode}
+                                    className="px-2.5 py-1.5 rounded-md text-xs font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 transition-colors disabled:opacity-50"
+                                >
+                                    Reset Demo
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={isTogglingDemo}
+                                    onClick={handleExitDemoMode}
+                                    className="px-2.5 py-1.5 rounded-md text-xs font-bold bg-slate-800 hover:bg-slate-700 text-white border border-slate-600 transition-colors disabled:opacity-50"
+                                >
+                                    Exit Demo
+                                </button>
+                            </div>
+                        ) : (
+                            <button
+                                type="button"
+                                disabled={isTogglingDemo}
+                                onClick={handleEnterDemoMode}
+                                className="shrink-0 px-3 py-1.5 rounded-md text-xs font-bold bg-teal-500/20 hover:bg-teal-500/30 text-teal-200 border border-teal-400/30 transition-colors disabled:opacity-50"
+                            >
+                                {isTogglingDemo ? 'Starting...' : 'Demo Mode'}
+                            </button>
+                        )}
+                    </div>
+
+                    <nav className="flex items-center gap-1.5 overflow-x-auto pb-1" aria-label="Admin Portal sections">
+                        {[
+                            { key: 'analytics', label: 'Analytics' },
+                            { key: 'patients', label: 'Routed Patients', badge: activeRoutingCount > 0 ? activeRoutingCount : null },
+                            { key: 'discharge_slips', label: 'Discharge Slips' },
+                            { key: 'staff', label: 'Staff Accounts', badge: activeUsersCount > 0 ? activeUsersCount : null },
+                            { key: 'departments', label: 'Departments & Wards' },
+                            { key: 'holidays', label: 'Holidays' },
+                            { key: 'operations', label: 'System Health & Tools', badge: (systemHealth?.unmapped_ihomis_wards?.length ?? 0) > 0 ? systemHealth.unmapped_ihomis_wards.length : null },
+                            { key: 'logs', label: 'Audit & Error Logs' },
+                        ].map((item) => {
+                            const active = activeTab === item.key;
+                            return (
+                                <button
+                                    key={item.key}
+                                    type="button"
+                                    aria-current={active ? 'page' : undefined}
+                                    onClick={() => setActiveTab(item.key)}
+                                    className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 ${
+                                        active
+                                            ? 'bg-teal-500/20 text-teal-300 border-teal-400/30'
+                                            : 'text-slate-300 hover:text-white hover:bg-slate-800 border-slate-800'
+                                    }`}
+                                >
+                                    <span>{item.label}</span>
+                                    {item.badge !== null && item.badge !== undefined && (
+                                        <span className="px-1.5 py-0.5 rounded-full bg-slate-800 text-slate-200 font-mono tabular-nums text-[11px]">
+                                            {item.badge}
+                                        </span>
+                                    )}
+                                </button>
+                            );
+                        })}
+                    </nav>
+                </div>
+
+                {/* DESKTOP LEFT SIDEBAR */}
+                <aside className="hidden lg:flex bg-slate-900 rounded-xl shadow-sm border border-slate-800 p-4 flex-col shrink-0 w-64 self-start sticky top-6 text-white relative overflow-hidden">
                     <div className="absolute inset-0 bg-gradient-to-b from-slate-800 to-transparent opacity-50"></div>
                     <div className="relative z-10 mb-4 px-2 pt-1 border-b border-slate-700 pb-3.5">
                         <div className="text-lg font-extrabold text-white tracking-tight">ICT Admin Portal</div>
@@ -839,8 +954,9 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                     <nav className="relative z-10 space-y-1 flex-1" aria-label="Admin Portal sections">
                         <button
                             type="button"
+                            aria-current={activeTab === 'analytics' ? 'page' : undefined}
                             onClick={() => setActiveTab('analytics')}
-                            className={`w-full flex items-center space-x-2.5 px-3.5 py-2.5 rounded-lg text-xs font-bold transition-colors border ${activeTab === 'analytics' ? 'bg-teal-500/20 text-teal-300 border-teal-400/30' : 'text-slate-300 hover:text-white hover:bg-slate-800 border-transparent'}`}
+                            className={`w-full flex items-center space-x-2.5 px-3.5 py-2.5 rounded-lg text-xs font-bold transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 ${activeTab === 'analytics' ? 'bg-teal-500/20 text-teal-300 border-teal-400/30' : 'text-slate-300 hover:text-white hover:bg-slate-800 border-transparent'}`}
                         >
                             <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path></svg>
                             <span>Analytics Overview</span>
@@ -848,8 +964,9 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
 
                         <button
                             type="button"
+                            aria-current={activeTab === 'patients' ? 'page' : undefined}
                             onClick={() => setActiveTab('patients')}
-                            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs font-bold transition-colors border ${activeTab === 'patients' ? 'bg-teal-500/20 text-teal-300 border-teal-400/30' : 'text-slate-300 hover:text-white hover:bg-slate-800 border-transparent'}`}
+                            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs font-bold transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 ${activeTab === 'patients' ? 'bg-teal-500/20 text-teal-300 border-teal-400/30' : 'text-slate-300 hover:text-white hover:bg-slate-800 border-transparent'}`}
                         >
                             <div className="flex items-center space-x-2.5">
                                 <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"></path></svg>
@@ -864,8 +981,9 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
 
                         <button
                             type="button"
+                            aria-current={activeTab === 'discharge_slips' ? 'page' : undefined}
                             onClick={() => setActiveTab('discharge_slips')}
-                            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs font-bold transition-colors border ${activeTab === 'discharge_slips' ? 'bg-teal-500/20 text-teal-300 border-teal-400/30' : 'text-slate-300 hover:text-white hover:bg-slate-800 border-transparent'}`}
+                            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs font-bold transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 ${activeTab === 'discharge_slips' ? 'bg-teal-500/20 text-teal-300 border-teal-400/30' : 'text-slate-300 hover:text-white hover:bg-slate-800 border-transparent'}`}
                         >
                             <div className="flex items-center space-x-2.5">
                                 <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
@@ -878,8 +996,9 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
 
                         <button
                             type="button"
+                            aria-current={activeTab === 'staff' ? 'page' : undefined}
                             onClick={() => setActiveTab('staff')}
-                            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs font-bold transition-colors border ${activeTab === 'staff' ? 'bg-teal-500/20 text-teal-300 border-teal-400/30' : 'text-slate-300 hover:text-white hover:bg-slate-800 border-transparent'}`}
+                            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs font-bold transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 ${activeTab === 'staff' ? 'bg-teal-500/20 text-teal-300 border-teal-400/30' : 'text-slate-300 hover:text-white hover:bg-slate-800 border-transparent'}`}
                         >
                             <div className="flex items-center space-x-2.5">
                                 <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"></path></svg>
@@ -895,8 +1014,9 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
 
                         <button
                             type="button"
+                            aria-current={activeTab === 'departments' ? 'page' : undefined}
                             onClick={() => setActiveTab('departments')}
-                            className={`w-full flex items-center space-x-2.5 px-3.5 py-2.5 rounded-lg text-xs font-bold transition-colors border ${activeTab === 'departments' ? 'bg-teal-500/20 text-teal-300 border-teal-400/30' : 'text-slate-300 hover:text-white hover:bg-slate-800 border-transparent'}`}
+                            className={`w-full flex items-center space-x-2.5 px-3.5 py-2.5 rounded-lg text-xs font-bold transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 ${activeTab === 'departments' ? 'bg-teal-500/20 text-teal-300 border-teal-400/30' : 'text-slate-300 hover:text-white hover:bg-slate-800 border-transparent'}`}
                         >
                             <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"></path></svg>
                             <span>Departments &amp; Wards</span>
@@ -904,8 +1024,9 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
 
                         <button
                             type="button"
+                            aria-current={activeTab === 'holidays' ? 'page' : undefined}
                             onClick={() => setActiveTab('holidays')}
-                            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs font-bold transition-colors border ${activeTab === 'holidays' ? 'bg-teal-500/20 text-teal-300 border-teal-400/30' : 'text-slate-300 hover:text-white hover:bg-slate-800 border-transparent'}`}
+                            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs font-bold transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 ${activeTab === 'holidays' ? 'bg-teal-500/20 text-teal-300 border-teal-400/30' : 'text-slate-300 hover:text-white hover:bg-slate-800 border-transparent'}`}
                         >
                             <div className="flex items-center space-x-2.5">
                                 <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
@@ -920,8 +1041,9 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
 
                         <button
                             type="button"
+                            aria-current={activeTab === 'operations' ? 'page' : undefined}
                             onClick={() => setActiveTab('operations')}
-                            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs font-bold transition-colors border ${activeTab === 'operations' ? 'bg-teal-500/20 text-teal-300 border-teal-400/30' : 'text-slate-300 hover:text-white hover:bg-slate-800 border-transparent'}`}
+                            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-xs font-bold transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 ${activeTab === 'operations' ? 'bg-teal-500/20 text-teal-300 border-teal-400/30' : 'text-slate-300 hover:text-white hover:bg-slate-800 border-transparent'}`}
                         >
                             <div className="flex items-center space-x-2.5">
                                 <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
@@ -936,8 +1058,9 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
 
                         <button
                             type="button"
+                            aria-current={activeTab === 'logs' ? 'page' : undefined}
                             onClick={() => setActiveTab('logs')}
-                            className={`w-full flex items-center space-x-2.5 px-3.5 py-2.5 rounded-lg text-xs font-bold transition-colors border ${activeTab === 'logs' ? 'bg-teal-500/20 text-teal-300 border-teal-400/30' : 'text-slate-300 hover:text-white hover:bg-slate-800 border-transparent'}`}
+                            className={`w-full flex items-center space-x-2.5 px-3.5 py-2.5 rounded-lg text-xs font-bold transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 ${activeTab === 'logs' ? 'bg-teal-500/20 text-teal-300 border-teal-400/30' : 'text-slate-300 hover:text-white hover:bg-slate-800 border-transparent'}`}
                         >
                             <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"></path></svg>
                             <span>Audit &amp; Error Logs</span>
@@ -962,7 +1085,7 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                             <div className="space-y-1.5">
                                 <Link
                                     href="/admin/demo/route-patient"
-                                    className="block w-full text-center px-3 py-1.5 rounded-md text-xs font-bold bg-teal-500/20 hover:bg-teal-500/30 text-teal-200 border border-teal-400/30 transition-colors"
+                                    className="block w-full text-center px-3 py-1.5 rounded-md text-xs font-bold bg-teal-500/20 hover:bg-teal-500/30 text-teal-200 border border-teal-400/30 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
                                 >
                                     Route Patient (Demo)
                                 </Link>
@@ -970,7 +1093,7 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                     type="button"
                                     disabled={isTogglingDemo}
                                     onClick={handleResetDemoMode}
-                                    className="w-full px-3 py-1.5 rounded-md text-xs font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 transition-colors disabled:opacity-50"
+                                    className="w-full px-3 py-1.5 rounded-md text-xs font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
                                 >
                                     Reset Demo Data
                                 </button>
@@ -978,7 +1101,7 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                     type="button"
                                     disabled={isTogglingDemo}
                                     onClick={handleExitDemoMode}
-                                    className="w-full px-3 py-1.5 rounded-md text-xs font-bold bg-slate-800 hover:bg-slate-700 text-white border border-slate-600 transition-colors disabled:opacity-50"
+                                    className="w-full px-3 py-1.5 rounded-md text-xs font-bold bg-slate-800 hover:bg-slate-700 text-white border border-slate-600 transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
                                 >
                                     Exit Demo Mode
                                 </button>
@@ -988,13 +1111,13 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                 type="button"
                                 disabled={isTogglingDemo}
                                 onClick={handleEnterDemoMode}
-                                className="w-full px-3 py-2 rounded-md text-xs font-bold bg-teal-500/20 hover:bg-teal-500/30 text-teal-200 border border-teal-400/30 transition-colors disabled:opacity-50"
+                                className="w-full px-3 py-2 rounded-md text-xs font-bold bg-teal-500/20 hover:bg-teal-500/30 text-teal-200 border border-teal-400/30 transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
                             >
                                 {isTogglingDemo ? 'Starting Demo...' : 'Enter Demo Mode'}
                             </button>
                         )}
                     </div>
-                </div>
+                </aside>
 
                 {/* MAIN CONTENT */}
                 {activeTab === 'operations' ? (
@@ -1019,14 +1142,14 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                     <>
                     <div className="px-6 py-5 border-b border-slate-200 bg-slate-50 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 shrink-0">
                         <div>
-                            <h3 className="text-lg font-bold text-slate-800">
+                            <h1 id="admin-section-heading" className="text-xl font-bold text-slate-900 tracking-tight">
                                 {activeTab === 'analytics' && 'Hospital Performance'}
                                 {activeTab === 'patients' && 'Clearance Routing Management'}
                                 {activeTab === 'staff' && 'Staff Accounts & Active Users'}
                                 {activeTab === 'departments' && 'Hospital Departments'}
                                 {activeTab === 'holidays' && 'Holidays & Local Non-Working Days'}
-                            </h3>
-                            <p className="text-xs text-slate-500 font-medium">
+                            </h1>
+                            <p className="text-xs text-slate-600 font-medium mt-0.5">
                                 {activeTab === 'analytics' && 'Monitor live department clearance speeds.'}
                                 {activeTab === 'patients' && 'View, cancel, or re-activate patient clearance transactions.'}
                                 {activeTab === 'staff' && `Monitor real-time online staff and manage permissions (${activeUsersCount} currently online).`}
@@ -1038,14 +1161,14 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                         <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
                             {activeTab !== 'analytics' && (
                                 <div className="w-full md:w-72 relative">
-                                    <svg className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+                                    <svg className="w-4 h-4 absolute left-3 top-2.5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
                                     <input 
                                         ref={searchInputRef}
                                         type="text" 
                                         value={activeSearchTerm}
                                         onChange={e => updateActiveSearchTerm(e.target.value)}
                                         aria-label={`Search ${activeTab}`}
-                                        className="w-full pl-9 pr-8 py-2 rounded-lg border-slate-300 shadow-sm focus:ring-2 focus:ring-teal-500 focus:border-teal-500 text-sm transition-all" 
+                                        className="w-full pl-9 pr-8 py-2 rounded-lg border-slate-300 shadow-sm focus:ring-2 focus:ring-teal-500 focus:border-teal-500 text-sm transition-colors duration-150" 
                                         placeholder={`Search ${activeTab === 'patients' ? 'patients, hospital #, ward...' : activeTab === 'staff' ? 'staff, email, department, IP...' : activeTab}...`}
                                     />
                                     {activeSearchTerm ? (
@@ -1053,12 +1176,12 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                             type="button"
                                             aria-label="Clear search"
                                             onClick={() => updateActiveSearchTerm('')}
-                                            className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 p-0.5 rounded-full"
+                                            className="absolute right-2.5 top-2.5 text-slate-600 hover:text-slate-900 p-0.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
                                         >
-                                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                                         </button>
                                     ) : (
-                                        <kbd className="hidden sm:inline-block absolute right-2.5 top-2 px-1.5 py-0.5 text-[11px] font-mono font-semibold text-slate-400 bg-slate-100 border border-slate-200 rounded">
+                                        <kbd className="hidden sm:inline-block absolute right-2.5 top-2 px-1.5 py-0.5 text-[11px] font-mono font-semibold text-slate-600 bg-slate-100 border border-slate-200 rounded">
                                             /
                                         </kbd>
                                     )}
@@ -1116,7 +1239,7 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                     aria-label="Filter routed patients by originating ward"
                                     value={patientWardFilter}
                                     onChange={(e) => setPatientWardFilter(e.target.value)}
-                                    className="py-1.5 pl-3 pr-7 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-700 focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
+                                    className="py-1.5 pl-3 pr-7 bg-slate-50 border border-slate-300 rounded-lg text-sm font-semibold text-slate-800 focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
                                 >
                                     <option value="all">All Wards</option>
                                     {patientWardOptions.map((ward) => (
@@ -1128,7 +1251,7 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                     aria-label="Filter routed patients by clinical flag"
                                     value={patientFlagFilter}
                                     onChange={(e) => setPatientFlagFilter(e.target.value)}
-                                    className="py-1.5 pl-3 pr-7 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-700 focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
+                                    className="py-1.5 pl-3 pr-7 bg-slate-50 border border-slate-300 rounded-lg text-sm font-semibold text-slate-800 focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
                                 >
                                     <option value="all">All Flags</option>
                                     <option value="oecb">OECB</option>
@@ -1195,7 +1318,7 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                     aria-label="Filter staff accounts by assigned department"
                                     value={staffDeptFilter}
                                     onChange={(e) => setStaffDeptFilter(e.target.value)}
-                                    className="py-1.5 pl-3 pr-7 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-700 focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
+                                    className="py-1.5 pl-3 pr-7 bg-slate-50 border border-slate-300 rounded-lg text-sm font-semibold text-slate-800 focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
                                 >
                                     <option value="all">All Departments</option>
                                     {staffDeptOptions.map((dept) => (
@@ -1324,7 +1447,7 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                     aria-label="Filter holidays by month"
                                     value={holidayMonthFilter}
                                     onChange={(e) => setHolidayMonthFilter(e.target.value)}
-                                    className="py-1.5 pl-3 pr-7 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-700 focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
+                                    className="py-1.5 pl-3 pr-7 bg-slate-50 border border-slate-300 rounded-lg text-sm font-semibold text-slate-800 focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
                                 >
                                     <option value="all">All Months</option>
                                     {MONTH_OPTIONS.map((m) => (
@@ -1358,35 +1481,35 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                 </div>
                             </div>
                         ) : (
-                            <table className="w-full text-left border-collapse">
+                            <table aria-labelledby="admin-section-heading" className="w-full text-left border-collapse">
                                 <thead className="sticky top-0 bg-white shadow-sm z-10">
                                     {activeTab === 'patients' ? (
-                                        <tr className="text-slate-500 text-[11px] font-bold uppercase tracking-wider border-b border-slate-200 bg-slate-50">
-                                            <th className="p-3.5 pl-6">Patient & Encounter</th>
-                                            <th className="p-3.5">Originating Ward</th>
-                                            <th className="p-3.5">Status & Cleared Stations</th>
-                                            <th className="p-3.5 text-right pr-6">Routing Actions</th>
+                                        <tr className="text-slate-600 text-[11px] font-bold uppercase tracking-wider border-b border-slate-200 bg-slate-50">
+                                            <th scope="col" className="p-3.5 pl-6">Patient &amp; Encounter</th>
+                                            <th scope="col" className="p-3.5">Originating Ward</th>
+                                            <th scope="col" className="p-3.5">Status &amp; Cleared Stations</th>
+                                            <th scope="col" className="p-3.5 text-right pr-6">Routing Actions</th>
                                         </tr>
                                     ) : activeTab === 'staff' ? (
-                                        <tr className="text-slate-500 text-[11px] font-bold uppercase tracking-wider border-b border-slate-200 bg-slate-50">
-                                            <th className="p-3.5 pl-6">Staff Member & Account</th>
-                                            <th className="p-3.5">Assigned Department</th>
-                                            <th className="p-3.5">Live Status & Activity</th>
-                                            <th className="p-3.5 text-right pr-6">Actions</th>
+                                        <tr className="text-slate-600 text-[11px] font-bold uppercase tracking-wider border-b border-slate-200 bg-slate-50">
+                                            <th scope="col" className="p-3.5 pl-6">Staff Member &amp; Account</th>
+                                            <th scope="col" className="p-3.5">Assigned Department</th>
+                                            <th scope="col" className="p-3.5">Live Status &amp; Activity</th>
+                                            <th scope="col" className="p-3.5 text-right pr-6">Actions</th>
                                         </tr>
                                     ) : activeTab === 'holidays' ? (
-                                        <tr className="text-slate-500 text-[11px] font-bold uppercase tracking-wider border-b border-slate-200 bg-slate-50">
-                                            <th className="p-3.5 pl-6">Date</th>
-                                            <th className="p-3.5">Holiday / Occasion</th>
-                                            <th className="p-3.5">Classification</th>
-                                            <th className="p-3.5 text-right pr-6">Action</th>
+                                        <tr className="text-slate-600 text-[11px] font-bold uppercase tracking-wider border-b border-slate-200 bg-slate-50">
+                                            <th scope="col" className="p-3.5 pl-6">Date</th>
+                                            <th scope="col" className="p-3.5">Holiday / Occasion</th>
+                                            <th scope="col" className="p-3.5">Classification</th>
+                                            <th scope="col" className="p-3.5 text-right pr-6">Action</th>
                                         </tr>
                                     ) : (
-                                        <tr className="text-slate-500 text-[11px] font-bold uppercase tracking-wider border-b border-slate-200 bg-slate-50">
-                                            <th className="p-3.5 pl-6">Department Name</th>
-                                            <th className="p-3.5">Category &amp; Hours</th>
-                                            <th className="p-3.5">iHOMIS Ward (hward)</th>
-                                            <th className="p-3.5 text-right pr-6">Actions</th>
+                                        <tr className="text-slate-600 text-[11px] font-bold uppercase tracking-wider border-b border-slate-200 bg-slate-50">
+                                            <th scope="col" className="p-3.5 pl-6">Department Name</th>
+                                            <th scope="col" className="p-3.5">Category &amp; Hours</th>
+                                            <th scope="col" className="p-3.5">iHOMIS Ward (hward)</th>
+                                            <th scope="col" className="p-3.5 text-right pr-6">Actions</th>
                                         </tr>
                                     )}
                                 </thead>
@@ -1454,7 +1577,7 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                                                 </span>
                                                             ) : null}
                                                             {tx.requires_hdu ? (
-                                                                <span className="bg-indigo-100 text-indigo-800 text-[11px] font-bold px-1.5 py-0.5 rounded border border-indigo-300">
+                                                                <span className="bg-slate-100 text-slate-800 text-[11px] font-bold px-1.5 py-0.5 rounded border border-slate-400">
                                                                     + HDU
                                                                 </span>
                                                             ) : null}
@@ -1506,10 +1629,11 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                                             <button
                                                                 type="button"
                                                                 onClick={() => openEditPatientModal(tx)}
-                                                                className="bg-amber-50 hover:bg-amber-100 text-amber-700 hover:text-amber-800 border border-amber-300 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all shadow-sm flex items-center space-x-1"
+                                                                aria-label={`Edit routing details for ${tx.patient_name}`}
+                                                                className="bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 px-3 py-1.5 min-h-[32px] rounded-lg text-xs font-bold transition-colors duration-150 shadow-sm flex items-center space-x-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
                                                                 title="Edit patient routing details"
                                                             >
-                                                                <svg className="w-3.5 h-3.5 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
+                                                                <svg className="w-3.5 h-3.5 text-amber-700" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
                                                                 <span>Edit</span>
                                                             </button>
                                                             {tx.overall_status !== 'Cancelled' && (
@@ -1517,13 +1641,13 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                                                     type="button"
                                                                     onClick={() => handlePrintF07(tx.enccode)}
                                                                     disabled={preparingPrintEnccode === tx.enccode}
-                                                                    className="bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-300 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all shadow-sm inline-flex items-center space-x-1 disabled:opacity-60"
+                                                                    className="bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-300 px-3 py-1.5 min-h-[32px] rounded-lg text-xs font-bold transition-colors duration-150 shadow-sm inline-flex items-center space-x-1 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
                                                                     title="Print F07 clearance slip"
                                                                     aria-label={`Print F07 for ${tx.patient_name}`}
                                                                 >
                                                                     {preparingPrintEnccode === tx.enccode ? (
                                                                         <>
-                                                                            <svg className="w-3.5 h-3.5 text-teal-700 animate-spin" fill="none" viewBox="0 0 24 24" aria-hidden="true">
+                                                                            <svg className="w-3.5 h-3.5 text-teal-700 animate-spin motion-reduce:animate-none" fill="none" viewBox="0 0 24 24" aria-hidden="true">
                                                                                 <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
                                                                                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
                                                                             </svg>
@@ -1542,16 +1666,18 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                                                     <button
                                                                         type="button"
                                                                         onClick={() => handleClearAllCostCenters(tx.id, tx.patient_name)}
-                                                                        className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 hover:text-emerald-800 border border-emerald-300 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all shadow-sm flex items-center space-x-1"
+                                                                        aria-label={`Clear all cost centers for ${tx.patient_name}`}
+                                                                        className="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 px-3 py-1.5 min-h-[32px] rounded-lg text-xs font-bold transition-colors duration-150 shadow-sm flex items-center space-x-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
                                                                         title="Automatically clear all required cost centers for this patient"
                                                                     >
-                                                                        <svg className="w-3.5 h-3.5 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M5 13l4 4L19 7"></path></svg>
+                                                                        <svg className="w-3.5 h-3.5 text-emerald-700" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M5 13l4 4L19 7"></path></svg>
                                                                         <span>Clear All</span>
                                                                     </button>
                                                                     <button
                                                                         type="button"
                                                                         onClick={() => handleCancelPatient(tx.id, tx.patient_name)}
-                                                                        className="bg-rose-50 hover:bg-rose-100 text-rose-600 hover:text-rose-700 border border-rose-200 px-3 py-1.5 rounded-lg text-xs font-bold transition-all shadow-sm flex items-center space-x-1"
+                                                                        aria-label={`Cancel clearance routing for ${tx.patient_name}`}
+                                                                        className="bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 px-3 py-1.5 min-h-[32px] rounded-lg text-xs font-bold transition-colors duration-150 shadow-sm flex items-center space-x-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-600"
                                                                         title="Cancel clearance routing for this patient"
                                                                     >
                                                                         <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
@@ -1563,7 +1689,8 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                                                 <button
                                                                     type="button"
                                                                     onClick={() => handleReactivatePatient(tx.id, tx.patient_name)}
-                                                                    className="bg-teal-50 hover:bg-teal-100 text-teal-700 hover:text-teal-800 border border-teal-300 px-3 py-1.5 rounded-lg text-xs font-bold transition-all shadow-sm flex items-center space-x-1"
+                                                                    aria-label={`Re-activate clearance routing for ${tx.patient_name}`}
+                                                                    className="bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-300 px-3 py-1.5 min-h-[32px] rounded-lg text-xs font-bold transition-colors duration-150 shadow-sm flex items-center space-x-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
                                                                     title="Re-activate clearance routing"
                                                                 >
                                                                     <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
@@ -1573,11 +1700,11 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                                             <button
                                                                 type="button"
                                                                 onClick={() => handleDeletePatient(tx.id, tx.patient_name)}
-                                                                className="text-slate-400 hover:text-rose-600 p-1.5 rounded hover:bg-slate-100 transition-colors"
+                                                                className="text-slate-600 hover:text-rose-700 p-1.5 min-h-[32px] min-w-[32px] inline-flex items-center justify-center rounded hover:bg-slate-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-600"
                                                                 title="Permanently delete record"
                                                                 aria-label={`Permanently delete ${tx.patient_name}`}
                                                             >
-                                                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                                                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
                                                             </button>
                                                         </div>
                                                     </td>
@@ -1653,7 +1780,7 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                                                 <div className="text-[11px] text-slate-500 mt-1 flex items-center space-x-2">
                                                                     <span>{user.last_seen_human}</span>
                                                                     {user.last_ip_address && (
-                                                                        <span className="font-mono text-[11px] bg-slate-100 px-1.5 py-0.5 rounded text-slate-600 border border-slate-200">
+                                                                        <span className="font-mono tabular-nums text-[11px] bg-slate-100 px-1.5 py-0.5 rounded text-slate-700 border border-slate-200">
                                                                             IP: {user.last_ip_address}
                                                                         </span>
                                                                     )}
@@ -1672,10 +1799,11 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                                         )}
                                                     </td>
                                                     <td className="p-3.5 pr-6 text-right align-middle whitespace-nowrap">
-                                                        <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                                                        <div className="inline-flex items-center justify-end gap-2 flex-wrap">
                                                             {user.is_online && user.id !== auth?.user?.id && (
                                                                 <button
                                                                     type="button"
+                                                                    aria-label={`Chat with ${user.name}`}
                                                                     onClick={() =>
                                                                         window.dispatchEvent(
                                                                             new CustomEvent('rmph:open-chat', {
@@ -1689,20 +1817,26 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                                                             }),
                                                                         )
                                                                     }
-                                                                    className="px-2 py-1 rounded-md border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 font-bold text-[11px] transition-colors"
+                                                                    className="px-3 py-1.5 min-h-[32px] rounded-md border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 font-bold text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
                                                                 >
                                                                     Chat
                                                                 </button>
                                                             )}
-                                                            <button type="button" onClick={() => openEditModal(user)} className="px-2 py-1 rounded-md border border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100 font-bold text-[11px] transition-colors">
+                                                            <button
+                                                                type="button"
+                                                                aria-label={`Edit staff account ${user.name}`}
+                                                                onClick={() => openEditModal(user)}
+                                                                className="px-3 py-1.5 min-h-[32px] rounded-md border border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100 font-bold text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                                                            >
                                                                 Edit
                                                             </button>
                                                             {user.id !== auth?.user?.id && user.department !== 'ICT / Admin' && (
                                                                 <>
                                                                     <button
                                                                         type="button"
+                                                                        aria-label={`${user.is_active === false ? 'Enable' : 'Disable'} account for ${user.name}`}
                                                                         onClick={() => handleToggleUserActive(user)}
-                                                                        className={`px-2 py-1 rounded-md border font-bold text-[11px] transition-colors ${
+                                                                        className={`px-3 py-1.5 min-h-[32px] rounded-md border font-bold text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
                                                                             user.is_active === false
                                                                                 ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                                                                                 : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
@@ -1713,8 +1847,9 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                                                     {user.is_online && (
                                                                         <button
                                                                             type="button"
+                                                                            aria-label={`Force logout ${user.name}`}
                                                                             onClick={() => handleRevokeUserSession(user)}
-                                                                            className="px-2 py-1 rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 font-bold text-[11px] transition-colors"
+                                                                            className="px-3 py-1.5 min-h-[32px] rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 font-bold text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
                                                                         >
                                                                             Force Logout
                                                                         </button>
@@ -1723,8 +1858,9 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                                             )}
                                                             <button
                                                                 type="button"
+                                                                aria-label={`Delete staff account ${user.name}`}
                                                                 onClick={() => handleDeleteUser(user.id, user.name)}
-                                                                className="px-2 py-1 rounded-md border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 font-bold text-[11px] transition-colors disabled:opacity-40"
+                                                                className="px-3 py-1.5 min-h-[32px] rounded-md border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 font-bold text-[11px] transition-colors disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-600"
                                                                 disabled={user.department === 'ICT / Admin'}
                                                             >
                                                                 Delete
@@ -1865,8 +2001,8 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                                             }`}>
                                                                 {dept.category}
                                                             </span>
-                                                            <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
-                                                                {dept.is_24_7 !== false ? '24/7' : `${dept.open_time || '08:00'}–${dept.close_time || '17:00'}`}
+                                                            <span className="text-[11px] font-mono tabular-nums font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                                                                {dept.is_24_7 !== false ? '24/7' : `${dept.open_time || '08:00'}-${dept.close_time || '17:00'}`}
                                                             </span>
                                                         </div>
                                                     </td>
@@ -1886,13 +2022,27 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                                         ) : (dept.name === 'ICU' || dept.name === 'NICU') ? (
                                                             <span className="text-xs text-teal-700 font-medium">All admitted wards</span>
                                                         ) : (
-                                                            <span className="text-xs text-slate-400">—</span>
+                                                            <span className="text-xs text-slate-600">-</span>
                                                         )}
                                                     </td>
                                                     <td className="p-3.5 pr-6 text-right align-middle whitespace-nowrap">
-                                                        <div className="inline-flex items-center justify-end gap-1.5">
-                                                            <button type="button" onClick={() => openDeptModal(dept)} className="px-2.5 py-1 rounded-md border border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100 font-bold text-[11px] transition-colors">Edit</button>
-                                                            <button type="button" onClick={() => handleDeleteDepartment(dept.id, dept.name)} className="px-2.5 py-1 rounded-md border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 font-bold text-[11px] transition-colors">Delete</button>
+                                                        <div className="inline-flex items-center justify-end gap-2">
+                                                            <button
+                                                                type="button"
+                                                                aria-label={`Edit department ${dept.name}`}
+                                                                onClick={() => openDeptModal(dept)}
+                                                                className="px-3 py-1.5 min-h-[32px] rounded-md border border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100 font-bold text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                                                            >
+                                                                Edit
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                aria-label={`Delete department ${dept.name}`}
+                                                                onClick={() => handleDeleteDepartment(dept.id, dept.name)}
+                                                                className="px-3 py-1.5 min-h-[32px] rounded-md border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 font-bold text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-600"
+                                                            >
+                                                                Delete
+                                                            </button>
                                                         </div>
                                                     </td>
                                                 </tr>
@@ -1918,9 +2068,9 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                 zIndexClass="z-[100]"
             >
                         <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex justify-between items-center">
-                            <h3 className="font-bold text-slate-800">Add New User / Admin</h3>
-                            <button type="button" aria-label="Close modal" disabled={isSavingUser} onClick={() => setIsAddUserModalOpen(false)} className="text-slate-400 hover:text-rose-500 transition-colors disabled:opacity-50">
-                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                            <DialogTitle as="h3" className="font-bold text-slate-900">Add New User / Admin</DialogTitle>
+                            <button type="button" aria-label="Close modal" disabled={isSavingUser} onClick={() => setIsAddUserModalOpen(false)} className="text-slate-600 hover:text-rose-700 hover:bg-slate-200/60 p-1.5 min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600">
+                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                             </button>
                         </div>
                         <form onSubmit={handleCreateUser} className="p-6 space-y-4">
@@ -1978,9 +2128,9 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                 zIndexClass="z-[100]"
             >
                         <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex justify-between items-center">
-                            <h3 className="font-bold text-slate-800">Edit Staff Account</h3>
-                            <button type="button" aria-label="Close modal" disabled={isSavingUser} onClick={() => setEditingUser(null)} className="text-slate-400 hover:text-rose-500 transition-colors disabled:opacity-50">
-                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                            <DialogTitle as="h3" className="font-bold text-slate-900">Edit Staff Account</DialogTitle>
+                            <button type="button" aria-label="Close modal" disabled={isSavingUser} onClick={() => setEditingUser(null)} className="text-slate-600 hover:text-rose-700 hover:bg-slate-200/60 p-1.5 min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600">
+                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                             </button>
                         </div>
                         <form onSubmit={handleUpdateUser} className="p-6 space-y-4">
@@ -2009,7 +2159,7 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                                 </select>
                             </div>
                             <div>
-                                <label htmlFor="admin-edit-user-pw" className="block text-xs font-bold text-slate-600 uppercase mb-1">New Password <span className="text-slate-400 font-normal lowercase">(leave blank to keep current)</span></label>
+                                <label htmlFor="admin-edit-user-pw" className="block text-xs font-bold text-slate-600 uppercase mb-1">New Password <span className="text-slate-600 font-normal lowercase">(leave blank to keep current)</span></label>
                                 <input id="admin-edit-user-pw" type="password" value={editForm.password} onChange={e => setEditForm({...editForm, password: e.target.value})} placeholder="Optional new password" className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-teal-500 focus:border-teal-500" />
                                 {userErrors.password && <p className="text-xs text-rose-600 mt-1 font-medium">{userErrors.password}</p>}
                             </div>
@@ -2031,9 +2181,9 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                 zIndexClass="z-[100]"
             >
                         <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex justify-between items-center">
-                            <h3 className="font-bold text-slate-800">{editingDept ? 'Edit Department' : 'Add New Department'}</h3>
-                            <button type="button" aria-label="Close modal" disabled={isSavingDept} onClick={() => setIsDeptModalOpen(false)} className="text-slate-400 hover:text-rose-500 transition-colors disabled:opacity-50">
-                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                            <DialogTitle as="h3" className="font-bold text-slate-900">{editingDept ? 'Edit Department' : 'Add New Department'}</DialogTitle>
+                            <button type="button" aria-label="Close modal" disabled={isSavingDept} onClick={() => setIsDeptModalOpen(false)} className="text-slate-600 hover:text-rose-700 hover:bg-slate-200/60 p-1.5 min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600">
+                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                             </button>
                         </div>
                         <form onSubmit={handleSaveDepartment} className="p-6 space-y-4">
@@ -2138,9 +2288,9 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                 zIndexClass="z-[100]"
             >
                         <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex justify-between items-center">
-                            <h3 className="font-bold text-slate-800">Add Holiday (Local / National)</h3>
-                            <button type="button" aria-label="Close modal" disabled={isSavingHoliday} onClick={() => setIsHolidayModalOpen(false)} className="text-slate-400 hover:text-rose-500 transition-colors disabled:opacity-50">
-                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                            <DialogTitle as="h3" className="font-bold text-slate-900">Add Holiday (Local / National)</DialogTitle>
+                            <button type="button" aria-label="Close modal" disabled={isSavingHoliday} onClick={() => setIsHolidayModalOpen(false)} className="text-slate-600 hover:text-rose-700 hover:bg-slate-200/60 p-1.5 min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600">
+                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                             </button>
                         </div>
                         <form onSubmit={handleSaveHoliday} className="p-6 space-y-4">
@@ -2195,7 +2345,13 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                     key={`${printingF07.enccode}-${printingF07.seq}`}
                     src={`/print-clearance/document?enccode=${encodeURIComponent(printingF07.enccode)}`}
                     onLoad={() => {
+                        clearTimeout(printFallbackTimerRef.current);
                         setTimeout(() => setPreparingPrintEnccode(null), 900);
+                    }}
+                    onError={() => {
+                        clearTimeout(printFallbackTimerRef.current);
+                        setPreparingPrintEnccode(null);
+                        showToast('Failed to load F07 print document.', true);
                     }}
                     style={{
                         position: 'fixed',

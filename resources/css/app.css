@@ -6,4 +6,26 @@
     h1, h2, h3 {
         text-wrap: balance;
     }
+
+    p {
+        text-wrap: pretty;
+    }
+
+    body {
+        caret-color: #0d9488;
+    }
+
+    ::selection {
+        background-color: #f0fdfa;
+        color: #115e59;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .animate-fade-in,
+    .animate-fade-in-up,
+    .animate-slide-in-top {
+        animation-name: fade-in;
+        animation-duration: 150ms;
+    }
 }
