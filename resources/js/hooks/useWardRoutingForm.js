@@ -40,12 +40,29 @@ export default function useWardRoutingForm({
 
     const cardRefs = useRef({});
     const prevPatientCode = useRef(null);
+    const suppressedSearchRef = useRef(null);
 
     const [form, setForm] = useState(() =>
         createEmptyForm(searchQuery, patient, targetWard, includeAdditionalClearance)
     );
 
+    const suppressNextAutoSearch = (hospitalNumber) => {
+        suppressedSearchRef.current = hospitalNumber;
+    };
+
     useEffect(() => {
+        if (suppressedSearchRef.current !== null && form.hospital_number === suppressedSearchRef.current) {
+            setIsSearching(false);
+            return;
+        }
+
+        suppressedSearchRef.current = null;
+
+        if (patient?.enccode && searchQuery === patient.enccode && form.hospital_number === (patient.hpercode || '')) {
+            setIsSearching(false);
+            return;
+        }
+
         if (form.hospital_number.length > 5 && form.hospital_number !== searchQuery) {
             setIsSearching(true);
             const timer = setTimeout(() => {
@@ -62,7 +79,7 @@ export default function useWardRoutingForm({
         if (form.hospital_number.length <= 5) {
             setIsSearching(false);
         }
-    }, [form.hospital_number, searchQuery, searchUrl]);
+    }, [form.hospital_number, searchQuery, searchUrl, patient?.enccode, patient?.hpercode]);
 
     useEffect(() => {
         if (patient) {
@@ -227,5 +244,6 @@ export default function useWardRoutingForm({
         hasSearchedNoMatch,
         routedInQueue,
         handleViewInQueue,
+        suppressNextAutoSearch,
     };
 }

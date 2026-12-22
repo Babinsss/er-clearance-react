@@ -965,4 +965,82 @@ class WardAlignmentRoutingTest extends TestCase
             'room_ward' => 'Female Medical Ward',
         ]);
     }
+
+    public function test_admitted_ward_lookup_finds_active_adm_even_when_more_than_ten_newer_opd_encounters_exist(): void
+    {
+        $db = DB::connection('ihomis');
+        $db->table('hperson')->insert([
+            ['hpercode' => '000000000131356', 'patlast' => 'BEDES', 'patfirst' => 'JOEL'],
+        ]);
+
+        $admEnccode = '000031600000000013135611/27/202612:20:00';
+        $db->table('henctr')->insert([
+            ['enccode' => $admEnccode, 'hpercode' => '000000000131356', 'encdate' => '2026-11-27 12:20:00', 'toecode' => 'ADM'],
+            ['enccode' => '000031600000000013135611/27/202612:37:15', 'hpercode' => '000000000131356', 'encdate' => '2026-11-27 12:37:15', 'toecode' => 'ERADM'],
+        ]);
+
+        // Add 10 newer OPD encounters so the active ADM falls outside a 10-row henctr limit
+        for ($i = 1; $i <= 10; $i++) {
+            $day = str_pad((string) $i, 2, '0', STR_PAD_LEFT);
+            $opdEnc = "000031600000000013135612/{$day}/202617:30:00";
+            $db->table('henctr')->insert([
+                'enccode' => $opdEnc,
+                'hpercode' => '000000000131356',
+                'encdate' => "2026-12-{$day} 17:30:00",
+                'toecode' => 'OPD',
+            ]);
+        }
+
+        $latestOpdEnc = '000031600000000013135612/10/202617:30:00';
+        ClearanceTransaction::create([
+            'enccode' => $latestOpdEnc,
+            'hospital_number' => '000000000131356',
+            'patient_name' => 'BEDES, JOEL',
+            'room_ward' => 'Outpatient',
+            'disposition' => 'Improved',
+            'overall_status' => 'Archived',
+        ]);
+
+        $db->table('hadmlog')->insert([
+            ['enccode' => $admEnccode, 'hpercode' => '000000000131356', 'admdate' => '2026-11-27 12:20:00', 'admstat' => 'A'],
+        ]);
+        $db->table('hpatroom')->insert([
+            ['enccode' => $admEnccode, 'wardcode' => 'WRDEX', 'patrmstat' => 'A', 'hprdate' => '2026-12-16'],
+        ]);
+
+        $payWardUser = User::factory()->create(['department' => 'Pay Ward']);
+        $opdUser = User::factory()->create(['department' => 'Outpatient']);
+
+        // Searching by hospital number from Pay Ward resolves to the active ADM (not the archived OPD visit)
+        $this->actingAs($payWardUser)
+            ->get('/?search=000000000131356')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('patient.enccode', $admEnccode)
+                ->where('patient.toecode', 'ADM')
+                ->where('patient.ihomis_ward_code', 'WRDEX')
+                ->where('patient.is_routed', false)
+                ->where('patient.can_route', true)
+            );
+
+        // Searching by exact enccode also resolves to the active ADM
+        $this->actingAs($payWardUser)
+            ->get('/?search=' . urlencode($admEnccode))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('patient.enccode', $admEnccode)
+                ->where('patient.is_routed', false)
+                ->where('patient.can_route', true)
+            );
+
+        // Outpatient lookup still resolves to the newest OPD encounter
+        $this->actingAs($opdUser)
+            ->get('/?search=000000000131356')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('patient.enccode', $latestOpdEnc)
+                ->where('patient.toecode', 'OPD')
+                ->where('patient.is_routed', true)
+            );
+    }
 }

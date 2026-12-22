@@ -151,6 +151,7 @@ export default function Ward({
         hasSearchedNoMatch,
         routedInQueue: routedInWardQueue,
         handleViewInQueue,
+        suppressNextAutoSearch,
     } = useWardRoutingForm({
         targetWard: effectiveRoutingWard,
         searchUrl: isDemoStation ? '/admin/demo/route-patient' : '/',
@@ -286,13 +287,14 @@ export default function Ward({
         });
     };
 
-    const loadPatientIntoIntake = (hospitalNumber, dateAdmitted = null) => {
+    const loadPatientIntoIntake = (hospitalNumber, dateAdmitted = null, enccode = null) => {
+        suppressNextAutoSearch(hospitalNumber);
         setForm((prev) => ({
             ...prev,
             hospital_number: hospitalNumber,
             ...(dateAdmitted ? { arrival_datetime: dateAdmitted } : {}),
         }));
-        router.get(isDemoStation ? '/admin/demo/route-patient' : '/', { search: hospitalNumber }, {
+        router.get(isDemoStation ? '/admin/demo/route-patient' : '/', { search: enccode || hospitalNumber }, {
             preserveState: true,
             preserveScroll: true,
         });
@@ -590,7 +592,11 @@ export default function Ward({
                                 <div className="space-y-2.5">
                                     <div className="w-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold py-2.5 px-3 rounded-lg flex items-center justify-center space-x-2 text-sm">
                                         <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M5 13l4 4L19 7"></path></svg>
-                                        <span>Already Routed</span>
+                                        <span>
+                                            {patient?.routed_ward && patient.routed_ward.toLowerCase() !== effectiveRoutingWard.toLowerCase()
+                                                ? `Already Routed (${patient.routed_ward})`
+                                                : 'Already Routed'}
+                                        </span>
                                     </div>
                                     <div className="grid grid-cols-1 gap-2">
                                         {routedInWardQueue && (
@@ -871,7 +877,7 @@ export default function Ward({
                                                                     </span>
                                                                     <button
                                                                         type="button"
-                                                                        onClick={() => loadPatientIntoIntake(item.hpercode, item.date_admitted)}
+                                                                        onClick={() => loadPatientIntoIntake(item.hpercode, item.date_admitted, item.enccode)}
                                                                         className="px-3 py-1.5 text-xs font-bold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-lg transition-colors"
                                                                     >
                                                                         View Details
@@ -880,7 +886,7 @@ export default function Ward({
                                                             ) : (
                                                                 <button
                                                                     type="button"
-                                                                    onClick={() => loadPatientIntoIntake(item.hpercode, item.date_admitted)}
+                                                                    onClick={() => loadPatientIntoIntake(item.hpercode, item.date_admitted, item.enccode)}
                                                                     className="px-3.5 py-2 text-xs font-bold bg-teal-600 hover:bg-teal-700 text-white rounded-lg shadow-sm transition-colors"
                                                                 >
                                                                     Select to Route

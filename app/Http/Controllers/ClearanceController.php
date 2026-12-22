@@ -1365,14 +1365,9 @@ class ClearanceController extends Controller
 
         $ihomis = DB::connection('ihomis');
 
-        $candidates = $ihomis->table('henctr')
+        $encounter = $ihomis->table('henctr')
             ->join('hperson', 'henctr.hpercode', '=', 'hperson.hpercode')
-            ->where(function ($q) use ($search) {
-                $q->where('henctr.enccode', $search)
-                    ->orWhere('henctr.hpercode', $search);
-            })
-            ->orderBy('henctr.encdate', 'desc')
-            ->limit(10)
+            ->where('henctr.enccode', $search)
             ->select([
                 'henctr.enccode',
                 'henctr.hpercode',
@@ -1380,55 +1375,30 @@ class ClearanceController extends Controller
                 'henctr.encdate',
                 DB::raw("CONCAT(hperson.patlast, ', ', hperson.patfirst) as full_name"),
             ])
-            ->get();
+            ->first();
 
-        if ($candidates->isEmpty()) {
-            return ['patient' => null, 'clearances' => []];
-        }
+        if (!$encounter) {
+            $candidates = $ihomis->table('henctr')
+                ->join('hperson', 'henctr.hpercode', '=', 'hperson.hpercode')
+                ->where('henctr.hpercode', $search)
+                ->orderBy('henctr.encdate', 'desc')
+                ->limit(10)
+                ->select([
+                    'henctr.enccode',
+                    'henctr.hpercode',
+                    'henctr.toecode',
+                    'henctr.encdate',
+                    DB::raw("CONCAT(hperson.patlast, ', ', hperson.patfirst) as full_name"),
+                ])
+                ->get();
 
-        $encounter = $candidates->first();
-        if (DepartmentRoleResolver::isAdmittedWard($stationDepartment) && $candidates->count() > 1) {
-            // Prefer an active or current-episode ADM encounter over a newer-timestamped ERADM encounter for admitted wards.
-            $admLogs = collect();
-            try {
-                $admLogs = $ihomis->table('hadmlog')
-                    ->whereIn('enccode', $candidates->pluck('enccode')->all())
-                    ->select(['enccode', 'admstat', 'disdate'])
-                    ->get()
-                    ->keyBy('enccode');
-            } catch (\Throwable) {
-                // Allow minimal test schemas that only stub henctr and hperson.
+            if ($candidates->isEmpty()) {
+                return ['patient' => null, 'clearances' => []];
             }
 
-            $activeAdm = $candidates->first(function ($row) use ($admLogs) {
-                if (strtoupper(trim((string) ($row->toecode ?? ''))) !== 'ADM') {
-                    return false;
-                }
-                $adm = $admLogs->get($row->enccode);
-                return $adm && strtoupper(trim((string) ($adm->admstat ?? ''))) === 'A';
-            });
-
-            if ($activeAdm) {
-                $encounter = $activeAdm;
-            } elseif (strtoupper(trim((string) ($encounter->toecode ?? ''))) === 'ERADM' && !empty($encounter->encdate)) {
-                $latestTs = strtotime((string) $encounter->encdate);
-                $recentAdm = $candidates->first(function ($row) use ($admLogs, $latestTs) {
-                    if (strtoupper(trim((string) ($row->toecode ?? ''))) !== 'ADM') {
-                        return false;
-                    }
-                    $adm = $admLogs->get($row->enccode);
-                    $admDisTs = ($adm && !empty($adm->disdate)) ? strtotime((string) $adm->disdate) : false;
-                    if ($admDisTs !== false && $admDisTs >= $latestTs) {
-                        return true;
-                    }
-                    $admEncTs = !empty($row->encdate) ? strtotime((string) $row->encdate) : false;
-                    return $admEncTs !== false && $admEncTs >= ($latestTs - 48 * 3600);
-                });
-
-                if ($recentAdm) {
-                    $encounter = $recentAdm;
-                }
-            }
+            $encounter = DepartmentRoleResolver::isAdmittedWard($stationDepartment)
+                ? self::resolvePreferredAdmittedEncounter($ihomis, (string) $search, $candidates)
+                : $candidates->first();
         }
 
         $transaction = ClearanceTransaction::where('enccode', $encounter->enccode)->first();
@@ -1511,6 +1481,94 @@ class ClearanceController extends Controller
             ->toArray();
 
         return ['patient' => $patient, 'clearances' => $clearances];
+    }
+
+    /**
+     * Resolve the best encounter for an admitted ward hospital-number lookup, bypassing the 10-row mixed cap
+     * so active ADM admissions are never shadowed by newer OPD/ER visits.
+     */
+    private static function resolvePreferredAdmittedEncounter($ihomis, string $hpercode, $candidates)
+    {
+        try {
+            $activeAdm = $ihomis->table('hadmlog')
+                ->join('henctr', 'hadmlog.enccode', '=', 'henctr.enccode')
+                ->join('hperson', 'henctr.hpercode', '=', 'hperson.hpercode')
+                ->where('henctr.hpercode', $hpercode)
+                ->where('henctr.toecode', 'ADM')
+                ->where('hadmlog.admstat', 'A')
+                ->orderByDesc('hadmlog.admdate')
+                ->orderByDesc('henctr.encdate')
+                ->select([
+                    'henctr.enccode',
+                    'henctr.hpercode',
+                    'henctr.toecode',
+                    'henctr.encdate',
+                    DB::raw("CONCAT(hperson.patlast, ', ', hperson.patfirst) as full_name"),
+                ])
+                ->first();
+
+            if ($activeAdm) {
+                return $activeAdm;
+            }
+        } catch (\Throwable) {
+            // Allow minimal test schemas that only stub henctr and hperson.
+        }
+
+        $latest = $candidates->first();
+        if (!$latest || strtoupper(trim((string) ($latest->toecode ?? ''))) !== 'ERADM' || empty($latest->encdate)) {
+            return $latest;
+        }
+
+        $latestTs = strtotime((string) $latest->encdate);
+        if ($latestTs === false) {
+            return $latest;
+        }
+
+        try {
+            $admRows = $ihomis->table('henctr')
+                ->join('hperson', 'henctr.hpercode', '=', 'hperson.hpercode')
+                ->leftJoin('hadmlog', 'henctr.enccode', '=', 'hadmlog.enccode')
+                ->where('henctr.hpercode', $hpercode)
+                ->where('henctr.toecode', 'ADM')
+                ->orderByDesc('henctr.encdate')
+                ->limit(10)
+                ->select([
+                    'henctr.enccode',
+                    'henctr.hpercode',
+                    'henctr.toecode',
+                    'henctr.encdate',
+                    'hadmlog.disdate',
+                    DB::raw("CONCAT(hperson.patlast, ', ', hperson.patfirst) as full_name"),
+                ])
+                ->get();
+
+            $recentAdm = $admRows->first(function ($row) use ($latestTs) {
+                $admDisTs = !empty($row->disdate) ? strtotime((string) $row->disdate) : false;
+                if ($admDisTs !== false && $admDisTs >= $latestTs) {
+                    return true;
+                }
+                $admEncTs = !empty($row->encdate) ? strtotime((string) $row->encdate) : false;
+                return $admEncTs !== false && $admEncTs >= ($latestTs - 48 * 3600);
+            });
+
+            if ($recentAdm) {
+                return $recentAdm;
+            }
+        } catch (\Throwable) {
+            $recentAdm = $candidates->first(function ($row) use ($latestTs) {
+                if (strtoupper(trim((string) ($row->toecode ?? ''))) !== 'ADM') {
+                    return false;
+                }
+                $admEncTs = !empty($row->encdate) ? strtotime((string) $row->encdate) : false;
+                return $admEncTs !== false && $admEncTs >= ($latestTs - 48 * 3600);
+            });
+
+            if ($recentAdm) {
+                return $recentAdm;
+            }
+        }
+
+        return $latest;
     }
 
     /**
