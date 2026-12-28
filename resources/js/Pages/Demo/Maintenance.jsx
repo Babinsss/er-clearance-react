@@ -2,15 +2,26 @@ import { useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import PortalLayout from '@/Layouts/PortalLayout';
 
-export default function DemoMaintenance({ maintenance = {}, attemptedPath = null, isPreview = false }) {
+export default function DemoMaintenance({
+    maintenance = {},
+    attemptedPath = null,
+    currentDemoWard = null,
+    demoWardOptions = [],
+    isPreview = false,
+}) {
     const [turningOff, setTurningOff] = useState(false);
+    const [switchingWard, setSwitchingWard] = useState(false);
     const isActive = Boolean(maintenance?.active);
+    const isSelectedScope = maintenance?.scope === 'selected';
+    const selectedDepartments = Array.isArray(maintenance?.departments) ? maintenance.departments : [];
 
     const handleTurnOff = () => {
         if (turningOff) return;
         setTurningOff(true);
         router.post('/admin/demo/maintenance', {
             active: false,
+            scope: maintenance?.scope || 'all',
+            departments: selectedDepartments,
             title: maintenance?.title || '',
             message: maintenance?.message || '',
             eta: maintenance?.eta || '',
@@ -24,6 +35,15 @@ export default function DemoMaintenance({ maintenance = {}, attemptedPath = null
                 }
             },
             onFinish: () => setTurningOff(false),
+        });
+    };
+
+    const handleSwitchWard = (nextWard) => {
+        if (!nextWard || switchingWard) return;
+        setSwitchingWard(true);
+        router.post('/admin/demo/ward', { ward: nextWard }, {
+            preserveScroll: true,
+            onFinish: () => setSwitchingWard(false),
         });
     };
 
@@ -67,13 +87,30 @@ export default function DemoMaintenance({ maintenance = {}, attemptedPath = null
                             </p>
                         </div>
 
-                        <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 text-left text-xs space-y-2">
+                        <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 text-left text-xs space-y-2.5">
                             {attemptedPath && (
                                 <div className="flex items-center justify-between gap-2">
                                     <span className="font-semibold text-slate-600">Blocked Demo Route</span>
                                     <span className="font-mono font-bold text-rose-700">{attemptedPath}</span>
                                 </div>
                             )}
+                            <div className="flex items-start justify-between gap-3">
+                                <span className="font-semibold text-slate-600 shrink-0">Affected Scope</span>
+                                {isSelectedScope && selectedDepartments.length > 0 ? (
+                                    <div className="flex flex-wrap justify-end gap-1">
+                                        {selectedDepartments.map((dept) => (
+                                            <span
+                                                key={dept}
+                                                className="inline-flex items-center px-2 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 text-[11px] font-bold"
+                                            >
+                                                {dept}
+                                            </span>
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <span className="font-bold text-slate-900">All Hospital Departments</span>
+                                )}
+                            </div>
                             <div className="flex items-center justify-between gap-2">
                                 <span className="font-semibold text-slate-600">Expected Return</span>
                                 <span className="font-bold text-slate-900">{maintenance?.eta || 'Until further notice'}</span>
@@ -92,6 +129,28 @@ export default function DemoMaintenance({ maintenance = {}, attemptedPath = null
                                     : 'Demo sandbox safeguard: Live Ward, Cost Center, Billing, iHOMIS, and /tv-queue remain untouched.'}
                             </div>
                         </div>
+
+                        {attemptedPath === '/admin/demo/route-patient' && demoWardOptions.length > 0 && (
+                            <div className="rounded-xl bg-teal-50/70 border border-teal-200 p-3.5 flex flex-wrap items-center justify-between gap-3 text-left">
+                                <div className="text-xs">
+                                    <div className="font-bold text-teal-950">Simulated Ward: {currentDemoWard}</div>
+                                    <div className="text-[11px] text-teal-800">
+                                        Switch to another station not under maintenance to test partial availability.
+                                    </div>
+                                </div>
+                                <select
+                                    aria-label="Switch simulated ward"
+                                    disabled={switchingWard}
+                                    value={currentDemoWard || ''}
+                                    onChange={(e) => handleSwitchWard(e.target.value)}
+                                    className="py-1.5 pl-3 pr-8 bg-white border border-teal-300 rounded-lg text-xs font-bold text-slate-800 focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
+                                >
+                                    {demoWardOptions.map((opt) => (
+                                        <option key={opt} value={opt}>{opt}</option>
+                                    ))}
+                                </select>
+                            </div>
+                        )}
 
                         <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                             <Link

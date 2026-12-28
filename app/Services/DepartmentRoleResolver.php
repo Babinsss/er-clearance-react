@@ -65,6 +65,26 @@ class DepartmentRoleResolver
         ], true);
     }
 
+    public static function isChiefOfHospital(?string $department): bool
+    {
+        $clean = trim((string) $department);
+        if ($clean === '') {
+            return false;
+        }
+
+        $deptLower = strtolower($clean);
+
+        return in_array($deptLower, [
+            'coh ii (chief of hospital ii)',
+            'coh ii',
+            'coh',
+            'chief of hospital ii',
+            'chief of hospital',
+        ], true)
+            || str_contains($deptLower, 'chief of hospital')
+            || preg_match('/^coh(\s|$)/i', $clean) === 1;
+    }
+
     public static function isErWard(?string $wardName): bool
     {
         $ward = strtolower(trim((string) $wardName));
@@ -148,7 +168,12 @@ class DepartmentRoleResolver
 
         $deptLower = strtolower(trim($deptName));
 
-        if (self::isAdmin($deptName) || self::isSupervisor($deptName)) {
+        if (
+            self::isAdmin($deptName)
+            || self::isSupervisor($deptName)
+            || self::isChiefOfHospital($deptName)
+            || BillingController::isQualityManagement(new \App\Models\User(['department' => $deptName]))
+        ) {
             return false;
         }
 

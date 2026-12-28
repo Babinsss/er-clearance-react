@@ -42,12 +42,14 @@ class IctDemoService
     }
 
     /**
-     * @return array{active: bool, title: string, message: string, eta: string, enabled_by: ?string, enabled_at: ?string}
+     * @return array{active: bool, scope: string, departments: array<int, string>, title: string, message: string, eta: string, enabled_by: ?string, enabled_at: ?string}
      */
     public static function getMaintenanceState(Request $request): array
     {
         $default = [
             'active' => false,
+            'scope' => 'all',
+            'departments' => [],
             'title' => 'Scheduled System Maintenance',
             'message' => 'RMPH Clearance is temporarily paused while ICT performs system and iHOMIS maintenance.',
             'eta' => '',
@@ -64,8 +66,13 @@ class IctDemoService
             return $default;
         }
 
+        $scope = ($stored['scope'] ?? 'all') === 'selected' ? 'selected' : 'all';
+        $departments = self::normalizeMaintenanceDepartments($stored['departments'] ?? []);
+
         return [
             'active' => (bool) ($stored['active'] ?? false),
+            'scope' => $scope,
+            'departments' => $departments,
             'title' => trim((string) ($stored['title'] ?? '')) ?: $default['title'],
             'message' => trim((string) ($stored['message'] ?? '')) ?: $default['message'],
             'eta' => trim((string) ($stored['eta'] ?? '')),
@@ -80,12 +87,14 @@ class IctDemoService
     }
 
     /**
-     * @param  array{active: bool, title?: ?string, message?: ?string, eta?: ?string}  $input
-     * @return array{active: bool, title: string, message: string, eta: string, enabled_by: ?string, enabled_at: ?string}
+     * @param  array{active: bool, scope?: ?string, departments?: array<int, string>, title?: ?string, message?: ?string, eta?: ?string}  $input
+     * @return array{active: bool, scope: string, departments: array<int, string>, title: string, message: string, eta: string, enabled_by: ?string, enabled_at: ?string}
      */
     public static function setMaintenanceState(Request $request, array $input): array
     {
         $active = (bool) ($input['active'] ?? false);
+        $scope = ($input['scope'] ?? 'all') === 'selected' ? 'selected' : 'all';
+        $departments = self::normalizeMaintenanceDepartments($input['departments'] ?? []);
         $title = trim((string) ($input['title'] ?? '')) ?: 'Scheduled System Maintenance';
         $message = trim((string) ($input['message'] ?? ''))
             ?: 'RMPH Clearance is temporarily paused while ICT performs system and iHOMIS maintenance.';
@@ -93,6 +102,8 @@ class IctDemoService
 
         $state = [
             'active' => $active,
+            'scope' => $scope,
+            'departments' => $departments,
             'title' => $title,
             'message' => $message,
             'eta' => $eta,
@@ -108,6 +119,74 @@ class IctDemoService
     public static function clearMaintenanceState(Request $request): void
     {
         $request->session()->forget(self::SESSION_MAINTENANCE_KEY);
+    }
+
+    /**
+     * @param  array{active?: bool, scope?: string, departments?: array<int, string>}  $maintenance
+     */
+    public static function isDepartmentInMaintenance(array $maintenance, string $department): bool
+    {
+        if (! ($maintenance['active'] ?? false)) {
+            return false;
+        }
+
+        if (($maintenance['scope'] ?? 'all') === 'all') {
+            return true;
+        }
+
+        $target = trim($department);
+        if ($target === '') {
+            return false;
+        }
+
+        $targetLower = strtolower($target);
+        $isTargetBilling = DepartmentRoleResolver::isBillingDepartment($target);
+
+        foreach ($maintenance['departments'] ?? [] as $selected) {
+            $cleanSelected = trim((string) $selected);
+            if ($cleanSelected === '') {
+                continue;
+            }
+            if (strtolower($cleanSelected) === $targetLower) {
+                return true;
+            }
+            if (\App\Http\Controllers\BillingController::departmentsMatch($cleanSelected, $target)) {
+                return true;
+            }
+            if ($isTargetBilling && DepartmentRoleResolver::isBillingDepartment($cleanSelected)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  mixed  $departments
+     * @return array<int, string>
+     */
+    private static function normalizeMaintenanceDepartments(mixed $departments): array
+    {
+        if (! is_array($departments)) {
+            return [];
+        }
+
+        $seen = [];
+        $result = [];
+        foreach ($departments as $dept) {
+            $clean = trim((string) $dept);
+            if ($clean === '' || DepartmentRoleResolver::isAdmin($clean)) {
+                continue;
+            }
+            $key = strtolower($clean);
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            $result[] = $clean;
+        }
+
+        return $result;
     }
 
     public static function isActive(): bool

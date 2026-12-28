@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { Link, router, usePage } from '@inertiajs/react';
 import axios from 'axios';
 
@@ -18,12 +18,20 @@ function StatusDot({ ok, label }) {
 export default function IctOperationsPanel({
     initialHealth = null,
     initialAnnouncement = null,
+    departments = [],
     onOpenDepartments,
     onToast,
 }) {
     const { ictDemo } = usePage().props;
     const isDemoActive = Boolean(ictDemo?.active);
-    const demoMaintenance = ictDemo?.maintenance || { active: false, title: '', message: '', eta: '' };
+    const demoMaintenance = ictDemo?.maintenance || {
+        active: false,
+        scope: 'all',
+        departments: [],
+        title: '',
+        message: '',
+        eta: '',
+    };
 
     const [health, setHealth] = useState(initialHealth);
     const [refreshing, setRefreshing] = useState(false);
@@ -31,10 +39,13 @@ export default function IctOperationsPanel({
 
     const [maintenanceForm, setMaintenanceForm] = useState({
         active: Boolean(demoMaintenance.active),
+        scope: demoMaintenance.scope === 'selected' ? 'selected' : 'all',
+        departments: Array.isArray(demoMaintenance.departments) ? demoMaintenance.departments : [],
         title: demoMaintenance.title || 'Scheduled System Maintenance',
         message: demoMaintenance.message || 'RMPH Clearance is temporarily paused while ICT performs system and iHOMIS maintenance.',
         eta: demoMaintenance.eta || '',
     });
+    const [maintenanceError, setMaintenanceError] = useState('');
     const [savingMaintenance, setSavingMaintenance] = useState(false);
     const [togglingDemoForMaintenance, setTogglingDemoForMaintenance] = useState(false);
 
@@ -67,17 +78,77 @@ export default function IctOperationsPanel({
     useEffect(() => {
         setMaintenanceForm({
             active: Boolean(demoMaintenance.active),
+            scope: demoMaintenance.scope === 'selected' ? 'selected' : 'all',
+            departments: Array.isArray(demoMaintenance.departments) ? demoMaintenance.departments : [],
             title: demoMaintenance.title || 'Scheduled System Maintenance',
             message: demoMaintenance.message || 'RMPH Clearance is temporarily paused while ICT performs system and iHOMIS maintenance.',
             eta: demoMaintenance.eta || '',
         });
-    }, [demoMaintenance.active, demoMaintenance.title, demoMaintenance.message, demoMaintenance.eta]);
+        setMaintenanceError('');
+    }, [
+        demoMaintenance.active,
+        demoMaintenance.scope,
+        JSON.stringify(demoMaintenance.departments || []),
+        demoMaintenance.title,
+        demoMaintenance.message,
+        demoMaintenance.eta,
+    ]);
+
+    const groupedMaintenanceDepartments = useMemo(() => {
+        const groups = {
+            Ward: [],
+            'Cost Center': [],
+            Management: [],
+        };
+        const seen = new Set();
+        const addDept = (name, category) => {
+            const clean = (name || '').trim();
+            if (!clean || clean === 'ICT / Admin') return;
+            const key = clean.toLowerCase();
+            if (seen.has(key)) return;
+            seen.add(key);
+            const bucket = groups[category] ? category : 'Management';
+            groups[bucket].push(clean);
+        };
+
+        departments.forEach((d) => addDept(d.name, d.category));
+        ['Billing & Claims', 'Quality Management Office', 'Supervisor'].forEach((name) => addDept(name, 'Management'));
+
+        return [
+            { label: 'Clinical Wards & Stations', items: groups.Ward },
+            { label: 'Cost Centers / Ancillary', items: groups['Cost Center'] },
+            { label: 'Billing & Oversight Portals', items: groups.Management },
+        ].filter((g) => g.items.length > 0);
+    }, [departments]);
+
+    const allSelectableDepartmentNames = useMemo(
+        () => groupedMaintenanceDepartments.flatMap((g) => g.items),
+        [groupedMaintenanceDepartments]
+    );
+
+    const toggleMaintenanceDepartment = (deptName) => {
+        setMaintenanceError('');
+        setMaintenanceForm((prev) => {
+            const exists = prev.departments.includes(deptName);
+            const next = exists
+                ? prev.departments.filter((d) => d !== deptName)
+                : [...prev.departments, deptName];
+            return { ...prev, departments: next };
+        });
+    };
 
     const submitDemoMaintenance = (nextActive) => {
         if (!isDemoActive || savingMaintenance) return;
+        setMaintenanceError('');
+        if (nextActive && maintenanceForm.scope === 'selected' && maintenanceForm.departments.length === 0) {
+            setMaintenanceError('Select at least one department or choose All Departments.');
+            return;
+        }
         setSavingMaintenance(true);
         router.post('/admin/demo/maintenance', {
             active: nextActive,
+            scope: maintenanceForm.scope,
+            departments: maintenanceForm.departments,
             title: maintenanceForm.title,
             message: maintenanceForm.message,
             eta: maintenanceForm.eta,
@@ -86,12 +157,15 @@ export default function IctOperationsPanel({
             onSuccess: () => {
                 onToast?.(
                     nextActive
-                        ? 'Demo Maintenance Mode enabled. Simulated clinical and QMO stations are now paused.'
+                        ? (maintenanceForm.scope === 'selected'
+                            ? `Demo Maintenance Mode enabled for ${maintenanceForm.departments.length} department(s).`
+                            : 'Demo Maintenance Mode enabled across all simulated stations.')
                         : 'Demo Maintenance Mode turned off.'
                 );
             },
             onError: (errors) => {
                 const msg = Object.values(errors || {}).flat().find(Boolean);
+                setMaintenanceError(msg || 'Failed to update Demo Maintenance Mode.');
                 onToast?.(msg || 'Failed to update Demo Maintenance Mode.', true);
             },
             onFinish: () => setSavingMaintenance(false),
@@ -194,12 +268,16 @@ export default function IctOperationsPanel({
                                         ? 'bg-rose-600 border-rose-600 text-white'
                                         : 'bg-slate-100 border-slate-200 text-slate-700'
                                 }`}>
-                                    {demoMaintenance.active ? 'Active in Sandbox' : 'Off'}
+                                    {demoMaintenance.active
+                                        ? (demoMaintenance.scope === 'selected'
+                                            ? `Active (${demoMaintenance.departments?.length || 0} Dept${demoMaintenance.departments?.length === 1 ? '' : 's'})`
+                                            : 'Active (All Departments)')
+                                        : 'Off'}
                                 </span>
                             )}
                         </div>
                         <p className="text-xs text-slate-600 mt-1">
-                            Simulates pausing clinical routing, Supervisor, QMO, and Discharge Slips during ICT maintenance while keeping this ICT Portal accessible.
+                            Simulates pausing all stations or only selected departments during ICT maintenance while keeping this ICT Portal accessible.
                         </p>
                     </div>
 
@@ -217,6 +295,118 @@ export default function IctOperationsPanel({
 
                 {isDemoActive && (
                     <div className="mt-4 pt-4 border-t border-slate-200 space-y-4">
+                        {maintenanceError && (
+                            <div role="alert" className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-bold text-rose-900">
+                                {maintenanceError}
+                            </div>
+                        )}
+
+                        <div className="rounded-lg bg-slate-50 border border-slate-200 p-3.5 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                                    Maintenance Scope
+                                </span>
+                                <div className="inline-flex rounded-lg bg-slate-200/80 p-0.5 border border-slate-300 text-xs font-bold" role="group" aria-label="Demo maintenance scope">
+                                    <button
+                                        type="button"
+                                        aria-pressed={maintenanceForm.scope === 'all'}
+                                        onClick={() => {
+                                            setMaintenanceError('');
+                                            setMaintenanceForm((prev) => ({ ...prev, scope: 'all' }));
+                                        }}
+                                        className={`px-3 py-1 rounded-md transition-colors ${
+                                            maintenanceForm.scope === 'all'
+                                                ? 'bg-white text-slate-900 shadow-sm'
+                                                : 'text-slate-600 hover:text-slate-900'
+                                        }`}
+                                    >
+                                        All Departments
+                                    </button>
+                                    <button
+                                        type="button"
+                                        aria-pressed={maintenanceForm.scope === 'selected'}
+                                        onClick={() => {
+                                            setMaintenanceError('');
+                                            setMaintenanceForm((prev) => ({ ...prev, scope: 'selected' }));
+                                        }}
+                                        className={`px-3 py-1 rounded-md transition-colors ${
+                                            maintenanceForm.scope === 'selected'
+                                                ? 'bg-white text-slate-900 shadow-sm'
+                                                : 'text-slate-600 hover:text-slate-900'
+                                        }`}
+                                    >
+                                        Selected Departments ({maintenanceForm.departments.length})
+                                    </button>
+                                </div>
+                            </div>
+
+                            {maintenanceForm.scope === 'selected' && (
+                                <div className="space-y-3 pt-2 border-t border-slate-200">
+                                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                        <span className="text-slate-600 font-medium">
+                                            Choose which stations are paused during Demo Maintenance Mode:
+                                        </span>
+                                        <div className="flex items-center gap-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setMaintenanceError('');
+                                                    setMaintenanceForm((prev) => ({
+                                                        ...prev,
+                                                        departments: allSelectableDepartmentNames,
+                                                    }));
+                                                }}
+                                                className="font-bold text-teal-700 hover:text-teal-900 underline"
+                                            >
+                                                Select All
+                                            </button>
+                                            <span className="text-slate-300">|</span>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setMaintenanceError('');
+                                                    setMaintenanceForm((prev) => ({ ...prev, departments: [] }));
+                                                }}
+                                                className="font-bold text-slate-600 hover:text-slate-900 underline"
+                                            >
+                                                Clear
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                                        {groupedMaintenanceDepartments.map((group) => (
+                                            <div key={group.label} className="bg-white rounded-lg border border-slate-200 p-3 space-y-2">
+                                                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                                    {group.label}
+                                                </div>
+                                                <div className="flex flex-wrap gap-1.5">
+                                                    {group.items.map((deptName) => {
+                                                        const checked = maintenanceForm.departments.includes(deptName);
+                                                        return (
+                                                            <button
+                                                                key={deptName}
+                                                                type="button"
+                                                                aria-pressed={checked}
+                                                                onClick={() => toggleMaintenanceDepartment(deptName)}
+                                                                className={`px-2.5 py-1 rounded-md border text-xs font-bold transition-colors ${
+                                                                    checked
+                                                                        ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
+                                                                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                                                                }`}
+                                                            >
+                                                                {deptName}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
                                 <label htmlFor="demo-maint-title" className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">

@@ -4,6 +4,7 @@ use App\Http\Controllers\AdminController;
 use App\Http\Controllers\BillingController;
 use App\Http\Controllers\ChatController;
 use App\Http\Controllers\ClearanceController;
+use App\Http\Controllers\CohReportController;
 use App\Http\Controllers\CreditPromissoryController;
 use App\Http\Controllers\DashboardPortalController;
 use App\Http\Controllers\DischargeSlipController;
@@ -86,6 +87,12 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::patch('/qmo/variances/{variance}', [QualityManagementController::class, 'updateVariance'])->name('qmo.variances.update');
         Route::delete('/qmo/variances/{variance}', [QualityManagementController::class, 'destroyVariance'])->name('qmo.variances.destroy');
         Route::get('/qmo/variances/csv', [QualityManagementController::class, 'variancesCsv'])->name('qmo.variances.csv');
+
+        // --- CHIEF OF HOSPITAL II (COH II) REPORT ROUTES ---
+        Route::get('/coh', [CohReportController::class, 'index'])->name('coh.index');
+        Route::get('/coh/discharged-patients', [CohReportController::class, 'data'])->name('coh.discharged-patients');
+        Route::get('/coh/discharged-patients/print', [CohReportController::class, 'printReport'])->name('coh.discharged-patients.print');
+        Route::get('/coh/discharged-patients/csv', [CohReportController::class, 'csv'])->name('coh.discharged-patients.csv');
     });
 
     // --- BILLING ROUTES ---

@@ -45,6 +45,8 @@ class HandleInertiaRequests extends Middleware
                     ? IctDemoService::getMaintenanceState($request)
                     : [
                         'active' => false,
+                        'scope' => 'all',
+                        'departments' => [],
                         'title' => 'Scheduled System Maintenance',
                         'message' => '',
                         'eta' => '',

@@ -1150,6 +1150,7 @@ export default function AdminDashboard({ auth, staff = [], departments = [], iho
                             key={demoRenderKey}
                             initialHealth={systemHealth}
                             initialAnnouncement={announcement}
+                            departments={departments}
                             onOpenDepartments={() => setActiveTab('departments')}
                             onToast={showToast}
                         />

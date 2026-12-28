@@ -861,23 +861,48 @@ class AdminController extends Controller
 
         $validated = $request->validate([
             'active' => 'required|boolean',
+            'scope' => 'nullable|string|in:all,selected',
+            'departments' => 'nullable|array',
+            'departments.*' => 'string|max:120',
             'title' => 'nullable|string|max:120',
             'message' => 'nullable|string|max:500',
             'eta' => 'nullable|string|max:80',
         ]);
 
+        $scope = ($validated['scope'] ?? 'all') === 'selected' ? 'selected' : 'all';
+        $departments = $validated['departments'] ?? [];
+
+        if ($validated['active'] && $scope === 'selected' && empty(array_filter(array_map('trim', $departments)))) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => 'Select at least one department or choose All Departments.',
+                    'errors' => ['departments' => ['Select at least one department or choose All Departments.']],
+                ], 422);
+            }
+
+            return back()->withErrors([
+                'departments' => 'Select at least one department or choose All Departments.',
+            ]);
+        }
+
         $state = IctDemoService::setMaintenanceState($request, $validated);
+
+        $scopeSummary = $state['scope'] === 'selected'
+            ? implode(', ', $state['departments'])
+            : 'All Departments';
 
         IctOperationsService::recordAudit(
             $request->user(),
             $state['active'] ? 'demo.maintenance.enabled' : 'demo.maintenance.disabled',
             $state['active']
-                ? "Enabled Demo Maintenance Mode ({$state['title']})"
+                ? "Enabled Demo Maintenance Mode ({$scopeSummary})"
                 : 'Disabled Demo Maintenance Mode',
             'System',
             'demo-maintenance',
             [
                 'active' => $state['active'],
+                'scope' => $state['scope'],
+                'departments' => $state['departments'],
                 'eta' => $state['eta'],
             ],
             $request->ip()
@@ -903,6 +928,8 @@ class AdminController extends Controller
         return Inertia::render('Demo/Maintenance', [
             'maintenance' => IctDemoService::getMaintenanceState($request),
             'attemptedPath' => null,
+            'currentDemoWard' => IctDemoService::resolveDemoWard($request),
+            'demoWardOptions' => IctDemoService::demoWardOptions(),
             'isPreview' => true,
         ]);
     }

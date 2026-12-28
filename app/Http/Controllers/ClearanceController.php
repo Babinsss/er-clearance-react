@@ -1044,6 +1044,13 @@ class ClearanceController extends Controller
     
     public function storeTransaction(Request $request)
     {
+        if (
+            DepartmentRoleResolver::isChiefOfHospital($request->user()->department)
+            || BillingController::isQualityManagement($request->user())
+        ) {
+            abort(403, 'Unauthorized action.');
+        }
+
         $userDeptUpper = strtoupper(trim((string) ($request->user()->department ?? '')));
         $isOrUser = $userDeptUpper === 'OR' || $userDeptUpper === 'OPERATING ROOM';
         $isHduUser = $userDeptUpper === 'HDU' || $userDeptUpper === 'CKD' || str_contains($userDeptUpper, 'DIALYSIS');

@@ -17,8 +17,9 @@ export default function PortalLayout({ children }) {
     const [isDemoActionRunning, setIsDemoActionRunning] = useState(false);
     const isSupervisorPage = url.startsWith('/supervisor');
     const isQmoPage = url.startsWith('/qmo');
+    const isCohPage = url.startsWith('/coh');
     const isDemoRoutePage = url.startsWith('/admin/demo/route-patient');
-    const isDashboardPage = (url === '/dashboard' || url === '/' || url === '/admin' || isQmoPage) && !isDemoRoutePage;
+    const isDashboardPage = (url === '/dashboard' || url === '/' || url === '/admin' || isQmoPage || isCohPage) && !isDemoRoutePage;
 
     const handleResetDemo = () => {
         if (isDemoActionRunning) return;
@@ -43,6 +44,8 @@ export default function PortalLayout({ children }) {
         setIsDemoActionRunning(true);
         router.post('/admin/demo/maintenance', {
             active: false,
+            scope: ictDemo?.maintenance?.scope || 'all',
+            departments: ictDemo?.maintenance?.departments || [],
             title: ictDemo?.maintenance?.title || '',
             message: ictDemo?.maintenance?.message || '',
             eta: ictDemo?.maintenance?.eta || '',
@@ -53,11 +56,11 @@ export default function PortalLayout({ children }) {
     };
 
     return (
-        <div className="min-h-screen bg-slate-50 font-sans flex flex-col">
+        <div className="min-h-screen bg-slate-50 print:bg-white font-sans flex flex-col">
             {/* Dark Top Navigation Bar */}
             <nav
                 aria-label="Primary navigation"
-                className="bg-[#0f172a] border-b-4 border-teal-500 text-white px-4 sm:px-6 py-3 flex flex-wrap justify-between items-center gap-3 shadow-md z-10"
+                className="print:hidden bg-[#0f172a] border-b-4 border-teal-500 text-white px-4 sm:px-6 py-3 flex flex-wrap justify-between items-center gap-3 shadow-md z-10"
             >
                 {/* Logo Area */}
                 <div className="flex items-center space-x-3 min-w-0">
@@ -143,6 +146,15 @@ export default function PortalLayout({ children }) {
                             >
                                 QMO Portal
                             </Link>
+                            <Link
+                                href="/coh"
+                                aria-current={isCohPage ? 'page' : undefined}
+                                className={`text-sm font-bold transition-colors rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0f172a] ${
+                                    isCohPage ? 'text-teal-400' : 'text-slate-300 hover:text-teal-400'
+                                }`}
+                            >
+                                COH II Reports
+                            </Link>
                         </>
                     )}
                     
@@ -172,7 +184,7 @@ export default function PortalLayout({ children }) {
                 <div
                     role="region"
                     aria-label="ICT Demo Mode notice"
-                    className="bg-amber-400 text-slate-950 border-b border-amber-500 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-sm z-10"
+                    className="print:hidden bg-amber-400 text-slate-950 border-b border-amber-500 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-sm z-10"
                 >
                     <div className="flex flex-wrap items-center gap-2.5 text-xs sm:text-sm">
                         <span className="bg-slate-950 text-amber-300 text-[11px] font-black uppercase tracking-wider px-2.5 py-1 rounded">
@@ -180,7 +192,9 @@ export default function PortalLayout({ children }) {
                         </span>
                         {isDemoMaintenanceActive && (
                             <span className="bg-rose-600 text-white text-[11px] font-black uppercase tracking-wider px-2.5 py-1 rounded">
-                                Maintenance Mode On
+                                {ictDemo?.maintenance?.scope === 'selected'
+                                    ? `Maintenance: ${ictDemo?.maintenance?.departments?.length || 0} Dept${ictDemo?.maintenance?.departments?.length === 1 ? '' : 's'}`
+                                    : 'Maintenance Mode On'}
                             </span>
                         )}
                         <span className="font-semibold">
@@ -230,7 +244,7 @@ export default function PortalLayout({ children }) {
                 <div
                     role="status"
                     aria-label="System announcement"
-                    className={`border-b px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm ${
+                    className={`print:hidden border-b px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm ${
                         systemAnnouncement.tone === 'alert'
                             ? 'bg-rose-50 border-rose-200 text-rose-950'
                             : systemAnnouncement.tone === 'warning'
@@ -265,11 +279,15 @@ export default function PortalLayout({ children }) {
             )}
 
             {/* Page Content */}
-            <main className="flex-1 flex overflow-hidden">
+            <main className="flex-1 flex overflow-hidden print:overflow-visible print:block">
                 {children}
             </main>
 
-            {!isDemoActive && <StaffChatWidget currentUser={auth?.user} />}
+            {!isDemoActive && (
+                <div className="print:hidden">
+                    <StaffChatWidget currentUser={auth?.user} />
+                </div>
+            )}
         </div>
     );
 }

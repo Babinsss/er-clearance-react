@@ -613,4 +613,84 @@ class IctDemoModeTest extends TestCase
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page->component('Dashboard/Ward'));
     }
+
+    public function test_ict_demo_maintenance_mode_supports_selected_departments(): void
+    {
+        $admin = User::factory()->create(['department' => 'ICT / Admin', 'name' => 'ICT Admin']);
+
+        $this->actingAs($admin)->post('/admin/demo/enable')->assertRedirect();
+
+        // Selected scope requires at least one department
+        $this->actingAs($admin)
+            ->postJson('/admin/demo/maintenance', [
+                'active' => true,
+                'scope' => 'selected',
+                'departments' => [],
+            ])
+            ->assertStatus(422);
+
+        // Put only Emergency Room and Quality Management Office into maintenance
+        $this->actingAs($admin)
+            ->postJson('/admin/demo/maintenance', [
+                'active' => true,
+                'scope' => 'selected',
+                'departments' => ['Emergency Room', 'Quality Management Office'],
+                'title' => 'ER & QMO Maintenance',
+                'message' => 'ER routing and QMO logging are paused.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('maintenance.active', true)
+            ->assertJsonPath('maintenance.scope', 'selected')
+            ->assertJsonPath('maintenance.departments.0', 'Emergency Room')
+            ->assertJsonPath('maintenance.departments.1', 'Quality Management Office');
+
+        // Emergency Room is blocked on demo route-patient and POST /transactions
+        $this->actingAs($admin)
+            ->get('/admin/demo/route-patient')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Demo/Maintenance')
+                ->where('attemptedPath', '/admin/demo/route-patient')
+                ->where('currentDemoWard', 'Emergency Room')
+                ->where('maintenance.scope', 'selected')
+            );
+
+        $this->actingAs($admin)
+            ->postJson('/transactions', [
+                'enccode' => 'DEMO-ER-2026-0010',
+                'hospital_number' => '000000900001010',
+                'patient_name' => 'RAMOS, PEDRO A. [DEMO]',
+            ])
+            ->assertStatus(503);
+
+        // QMO is also blocked
+        $this->actingAs($admin)
+            ->get('/qmo')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Demo/Maintenance')
+                ->where('attemptedPath', '/qmo')
+            );
+
+        // Supervisor and Billing (Discharge Slips) are NOT in maintenance, so they keep working
+        $this->actingAs($admin)
+            ->get('/supervisor')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->component('Dashboard/Supervisor'));
+
+        $this->actingAs($admin)->getJson('/discharge-slips')->assertOk();
+
+        // Switching simulated ward to Surgical Ward (not in maintenance) restores Ward routing
+        $this->actingAs($admin)
+            ->post('/admin/demo/ward', ['ward' => 'Surgical Ward'])
+            ->assertRedirect('/admin/demo/route-patient');
+
+        $this->actingAs($admin)
+            ->get('/admin/demo/route-patient')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Dashboard/Ward')
+                ->where('demoWard', 'Surgical Ward')
+            );
+    }
 }

@@ -30,13 +30,14 @@ class ActivateIctDemoMode
         IctDemoService::setActive(true);
 
         try {
-            if (IctDemoService::isMaintenanceActive($request) && $this->isBlockedDuringDemoMaintenance($request)) {
-                $maintenance = IctDemoService::getMaintenanceState($request);
-
+            $maintenance = IctDemoService::getMaintenanceState($request);
+            if ($maintenance['active'] && $this->isBlockedDuringDemoMaintenance($request, $maintenance)) {
                 if ($request->isMethod('GET') && ! $request->expectsJson()) {
                     return Inertia::render('Demo/Maintenance', [
                         'maintenance' => $maintenance,
                         'attemptedPath' => '/' . ltrim($request->path(), '/'),
+                        'currentDemoWard' => IctDemoService::resolveDemoWard($request),
+                        'demoWardOptions' => IctDemoService::demoWardOptions(),
                     ])->toResponse($request);
                 }
 
@@ -60,7 +61,10 @@ class ActivateIctDemoMode
         }
     }
 
-    private function isBlockedDuringDemoMaintenance(Request $request): bool
+    /**
+     * @param  array{active: bool, scope: string, departments: array<int, string>}  $maintenance
+     */
+    private function isBlockedDuringDemoMaintenance(Request $request, array $maintenance): bool
     {
         $path = ltrim($request->path(), '/');
 
@@ -69,10 +73,52 @@ class ActivateIctDemoMode
             return false;
         }
 
-        if (str_starts_with($path, 'admin/')) {
-            return $path === 'admin/demo/route-patient';
+        if (str_starts_with($path, 'admin/') && $path !== 'admin/demo/route-patient') {
+            return false;
         }
 
-        return true;
+        if ($maintenance['scope'] === 'all') {
+            return true;
+        }
+
+        $demoWard = IctDemoService::resolveDemoWard($request);
+
+        if ($path === 'admin/demo/route-patient') {
+            return IctDemoService::isDepartmentInMaintenance($maintenance, $demoWard);
+        }
+
+        if ($path === 'transactions') {
+            $targetWard = IctDemoService::resolveDemoRoutingTargetWard($demoWard);
+
+            return IctDemoService::isDepartmentInMaintenance($maintenance, $demoWard)
+                || IctDemoService::isDepartmentInMaintenance($maintenance, $targetWard);
+        }
+
+        if ($path === 'clearance' || $path === 'clearance/pending-remarks') {
+            return IctDemoService::isDepartmentInMaintenance($maintenance, (string) $request->input('department', ''));
+        }
+
+        if ($path === 'clearance/reroute') {
+            return IctDemoService::isDepartmentInMaintenance($maintenance, $demoWard);
+        }
+
+        if ($path === 'supervisor' || str_starts_with($path, 'supervisor/')) {
+            return IctDemoService::isDepartmentInMaintenance($maintenance, 'Supervisor');
+        }
+
+        if ($path === 'qmo' || str_starts_with($path, 'qmo/')) {
+            return IctDemoService::isDepartmentInMaintenance($maintenance, 'Quality Management Office');
+        }
+
+        if (
+            $path === 'discharge-slips'
+            || str_starts_with($path, 'discharge-slips/')
+            || str_starts_with($path, 'billing/reports')
+            || $path === 'billing/may-go-home'
+        ) {
+            return IctDemoService::isDepartmentInMaintenance($maintenance, 'Billing & Claims');
+        }
+
+        return false;
     }
 }

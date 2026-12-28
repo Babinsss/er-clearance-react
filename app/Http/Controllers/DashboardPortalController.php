@@ -28,6 +28,10 @@ class DashboardPortalController extends Controller
             return app(QualityManagementController::class)->index($request);
         }
 
+        if (DepartmentRoleResolver::isChiefOfHospital($user->department)) {
+            return redirect()->route('coh.index');
+        }
+
         if (DepartmentRoleResolver::isBillingDepartment($user->department)) {
             return app(BillingController::class)->index($request);
         }
