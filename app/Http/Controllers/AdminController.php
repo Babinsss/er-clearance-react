@@ -509,6 +509,85 @@ class AdminController extends Controller
         return back();
     }
 
+    /**
+     * Undo selected cost center clearances for a routed transaction (ICT / Admin only).
+     */
+    public function undoClearance(Request $request, $id)
+    {
+        if ($request->user()->department !== 'ICT / Admin') abort(403);
+
+        $tx = ClearanceTransaction::findOrFail($id);
+
+        if ($tx->overall_status === 'Cancelled') {
+            return back()->withErrors(['transaction' => 'Cancelled transactions cannot have clearances undone.']);
+        }
+
+        $validated = $request->validate([
+            'departments' => 'required|array|min:1',
+            'departments.*' => 'required|string|max:100',
+        ], [
+            'departments.required' => 'Select at least one cleared station to undo.',
+            'departments.min' => 'Select at least one cleared station to undo.',
+        ]);
+
+        $requestedDepts = array_values(array_unique(array_filter(array_map(
+            fn ($d) => trim((string) $d),
+            $validated['departments']
+        ))));
+
+        $removedDepartments = [];
+        $previousStatus = $tx->overall_status;
+
+        DB::transaction(function () use ($tx, $requestedDepts, &$removedDepartments) {
+            $existingLogs = ClearanceLog::where('enccode', $tx->enccode)->get();
+            $logIdsToDelete = [];
+
+            foreach ($existingLogs as $log) {
+                $matched = collect($requestedDepts)->contains(
+                    fn ($target) => strcasecmp(trim((string) $log->department), $target) === 0
+                        || BillingController::departmentsMatch($target, (string) $log->department)
+                );
+                if ($matched) {
+                    $logIdsToDelete[] = $log->id;
+                    $removedDepartments[] = (string) $log->department;
+                }
+            }
+
+            if (!empty($logIdsToDelete)) {
+                ClearanceLog::whereIn('id', $logIdsToDelete)->delete();
+            }
+
+            if ($tx->overall_status === 'Archived') {
+                $tx->update([
+                    'overall_status' => 'Routing in Progress',
+                    'cleared_at' => null,
+                    'billing_received_at' => null,
+                    'billing_received_by' => null,
+                ]);
+            }
+
+            ClearanceController::recalculateStatus($tx->enccode);
+        });
+
+        $tx->refresh();
+
+        IctOperationsService::recordAudit(
+            $request->user(),
+            'transaction.undo_clearance',
+            "Undid clearance for {$tx->enccode} ({$tx->patient_name})",
+            'ClearanceTransaction',
+            $tx->enccode,
+            [
+                'removed_departments' => array_values(array_unique($removedDepartments)),
+                'previous_status' => $previousStatus,
+                'new_status' => $tx->overall_status,
+            ],
+            $request->ip()
+        );
+
+        return back();
+    }
+
     public function cancelTransaction(Request $request, $id)
     {
         if ($request->user()->department !== 'ICT / Admin') abort(403);

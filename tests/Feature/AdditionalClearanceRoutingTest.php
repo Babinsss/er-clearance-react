@@ -454,4 +454,88 @@ class AdditionalClearanceRoutingTest extends TestCase
 
         $this->assertSame('Cleared', $tx->fresh()->overall_status);
     }
+
+    public function test_admin_undo_clearance_reverts_selected_stations_and_archived_status(): void
+    {
+        $admin = User::factory()->create(['department' => 'ICT / Admin']);
+        $wardStaff = User::factory()->create(['department' => 'Surgical Ward']);
+        $labStaff = User::factory()->create(['department' => 'Laboratory']);
+        $csrStaff = User::factory()->create(['department' => 'CSR']);
+
+        $tx = ClearanceTransaction::create([
+            'enccode' => 'ENC-ADMIN-UNDO-01',
+            'hospital_number' => '000000400099',
+            'patient_name' => 'UNDO, TEST PATIENT',
+            'room_ward' => 'Surgical Ward',
+            'disposition' => 'Died',
+            'overall_status' => 'Cleared',
+            'cleared_at' => now(),
+        ]);
+
+        foreach (['Pharmacy', 'Radiology', 'CSR', 'Credit and Collection', 'OR'] as $dept) {
+            ClearanceLog::create([
+                'enccode' => $tx->enccode,
+                'department' => $dept,
+                'user_id' => $csrStaff->id,
+            ]);
+        }
+        foreach (['Laboratory', 'Cardio Pulmo'] as $dept) {
+            ClearanceLog::create([
+                'enccode' => $tx->enccode,
+                'department' => $dept,
+                'user_id' => $labStaff->id,
+            ]);
+        }
+
+        // Non-admin cannot undo clearance
+        $this->actingAs($wardStaff)
+            ->post("/admin/transactions/{$tx->id}/undo-clearance", [
+                'departments' => ['Laboratory'],
+            ])
+            ->assertForbidden();
+
+        // Empty selection is rejected
+        $this->actingAs($admin)
+            ->post("/admin/transactions/{$tx->id}/undo-clearance", [
+                'departments' => [],
+            ])
+            ->assertSessionHasErrors('departments');
+
+        // Undo Laboratory and Cardio Pulmo only -> reverts Cleared to Routing in Progress and keeps the other 5
+        $this->actingAs($admin)
+            ->post("/admin/transactions/{$tx->id}/undo-clearance", [
+                'departments' => ['Laboratory', 'Cardio Pulmo'],
+            ])
+            ->assertRedirect();
+
+        $tx->refresh();
+        $this->assertSame('Routing in Progress', $tx->overall_status);
+        $this->assertNull($tx->cleared_at);
+        $remaining = ClearanceLog::where('enccode', $tx->enccode)->pluck('department')->all();
+        $this->assertEqualsCanonicalizing(['Pharmacy', 'Radiology', 'CSR', 'Credit and Collection', 'OR'], $remaining);
+
+        // Also supports reverting Archived transactions when stations are undone
+        $tx->update([
+            'overall_status' => 'Archived',
+            'cleared_at' => now(),
+            'billing_received_at' => now(),
+            'billing_received_by' => 'Billing Clerk',
+        ]);
+
+        $this->actingAs($admin)
+            ->post("/admin/transactions/{$tx->id}/undo-clearance", [
+                'departments' => ['CSR'],
+            ])
+            ->assertRedirect();
+
+        $tx->refresh();
+        $this->assertSame('Routing in Progress', $tx->overall_status);
+        $this->assertNull($tx->cleared_at);
+        $this->assertNull($tx->billing_received_at);
+        $this->assertNull($tx->billing_received_by);
+        $this->assertDatabaseMissing('clearance_logs', [
+            'enccode' => $tx->enccode,
+            'department' => 'CSR',
+        ]);
+    }
 }
