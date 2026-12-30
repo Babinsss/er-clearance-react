@@ -100,7 +100,7 @@ const DepartmentCard = ({ title, icon, colorTheme, isReady, orders, clearedDepar
     );
 };
 
-export default function Index({ enccode, transaction = {}, labOrders = [], cardioOrders = [], radioOrders = [], pharmacyOrders = [], creditOrders = [], clearedDepartments = [] }) {
+export default function Index({ enccode, transaction = {}, labOrders = [], cardioOrders = [], radioOrders = [], pharmacyOrders = [], csrOrders = [], creditOrders = [], clearedDepartments = [] }) {
     const { auth } = usePage().props;
     const userDept = auth.user.department;
     
@@ -114,6 +114,7 @@ export default function Index({ enccode, transaction = {}, labOrders = [], cardi
     const [isCardioReady, setIsCardioReady] = useState(false);
     const [isRadioReady, setIsRadioReady] = useState(false);
     const [isPharmacyReady, setIsPharmacyReady] = useState(false);
+    const [isCsrReady, setIsCsrReady] = useState(false);
 
     // --- NEW: Custom Modal States ---
     const [confirmModal, setConfirmModal] = useState({ show: false, department: null });
@@ -126,7 +127,8 @@ export default function Index({ enccode, transaction = {}, labOrders = [], cardi
         setIsCardioReady(cardioOrders.length === 0 || cardioOrders.every(isOrderReady));
         setIsRadioReady(radioOrders.length === 0 || radioOrders.every(isOrderReady));
         setIsPharmacyReady(pharmacyOrders.length === 0 || pharmacyOrders.every(isOrderReady));
-    }, [labOrders, cardioOrders, radioOrders, pharmacyOrders]);
+        setIsCsrReady(csrOrders.length === 0 || csrOrders.every(isOrderReady));
+    }, [labOrders, cardioOrders, radioOrders, pharmacyOrders, csrOrders]);
 
     // Triggers the beautiful UI modal instead of the browser alert
     const openConfirm = (department) => {
@@ -242,7 +244,7 @@ export default function Index({ enccode, transaction = {}, labOrders = [], cardi
                     )}
 
                     {(!isCostCenter || userDept === 'CSR') && (
-                        <DepartmentCard title="CSR" icon={icons.csr} colorTheme="orange" isReady={true} orders={[]} clearedDepartments={clearedDepartments} onClear={openConfirm} />
+                        <DepartmentCard title="CSR" icon={icons.csr} colorTheme="orange" isReady={isCsrReady} orders={csrOrders} clearedDepartments={clearedDepartments} onClear={openConfirm} />
                     )}
 
                     {((!isCostCenter && isAdmitted) || userDept === 'Credit and Collection') && (

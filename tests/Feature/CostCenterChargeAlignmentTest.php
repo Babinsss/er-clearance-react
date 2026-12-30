@@ -108,6 +108,7 @@ class CostCenterChargeAlignmentTest extends TestCase
             $table->string('enccode');
             $table->string('pcchrgdte');
             $table->string('chargcode')->nullable();
+            $table->string('srcchrg')->nullable();
             $table->string('itemcode')->nullable();
             $table->string('pcstat')->nullable();
             $table->string('deleted_at')->nullable();
@@ -502,6 +503,164 @@ class CostCenterChargeAlignmentTest extends TestCase
                 ->has('pendingPatients', 0)
                 ->has('historyPatients', 1)
                 ->where('historyPatients.0.enccode', $enc)
+            );
+    }
+
+    public function test_drug_master_prescriptions_and_pharmacy_iv_charges_route_to_pharmacy_instead_of_csr(): void
+    {
+        $user = User::factory()->create(['department' => 'Pharmacy']);
+        $enc = 'ENC-IVFLUID-001';
+        $hpercode = '000000000124846';
+
+        ClearanceTransaction::create([
+            'enccode' => $enc,
+            'hospital_number' => $hpercode,
+            'patient_name' => 'BANTILLO, KYLIE DHINE',
+            'room_ward' => 'Pedia Ward',
+            'overall_status' => 'Routing in Progress',
+        ]);
+
+        $db = DB::connection('ihomis');
+        $db->table('henctr')->insert([
+            'enccode' => $enc,
+            'hpercode' => $hpercode,
+            'encdate' => '2026-12-27 10:45:00',
+            'toecode' => 'ADM',
+            'encstat' => 'A',
+        ]);
+        $db->table('hadmlog')->insert([
+            'enccode' => $enc,
+            'hpercode' => $hpercode,
+            'admdate' => '2026-12-27 10:45:00',
+            'disdate' => null,
+        ]);
+
+        $db->table('hdmhdr')->insert([
+            ['dmdcomb' => '000000002554', 'dmdctr' => '1', 'grpcode' => 'G1', 'brandname' => 'D5 0.3 NaCL'],
+            ['dmdcomb' => '000000002551', 'dmdctr' => '1', 'grpcode' => 'G1', 'brandname' => 'D5 Water'],
+            ['dmdcomb' => '000000002542', 'dmdctr' => '1', 'grpcode' => 'G1', 'brandname' => 'PNSS 1L'],
+            ['dmdcomb' => '000000003295', 'dmdctr' => '1', 'grpcode' => 'G1', 'brandname' => 'EUROMED'],
+            ['dmdcomb' => '000000000255', 'dmdctr' => '1', 'grpcode' => 'G1', 'brandname' => 'D5 IMB'],
+        ]);
+
+        $db->table('hrxo')->insert([
+            ['enccode' => $enc, 'dodate' => '2026-12-29 08:38:21', 'dmdcomb' => '000000002554', 'estatus' => 'U', 'rxostatus' => 'A', 'qtybal' => 60, 'qtyissued' => 0, 'ordcon' => 'NEWOR', 'orderupd' => null],
+            ['enccode' => $enc, 'dodate' => '2026-12-29 08:40:00', 'dmdcomb' => '000000002551', 'estatus' => 'S', 'rxostatus' => 'A', 'qtybal' => 0, 'qtyissued' => 1, 'ordcon' => 'SERV', 'orderupd' => null],
+            ['enccode' => $enc, 'dodate' => '2026-12-29 08:41:00', 'dmdcomb' => '000000002542', 'estatus' => 'S', 'rxostatus' => 'A', 'qtybal' => 0, 'qtyissued' => 1, 'ordcon' => 'SERV', 'orderupd' => null],
+            ['enccode' => $enc, 'dodate' => '2026-12-29 08:42:00', 'dmdcomb' => '000000003295', 'estatus' => 'S', 'rxostatus' => 'A', 'qtybal' => 0, 'qtyissued' => 1, 'ordcon' => 'SERV', 'orderupd' => null],
+        ]);
+
+        $db->table('hclass2')->insert([
+            ['cl2comb' => '018261076', 'cl1comb' => '018261', 'cl2desc' => 'DISPOSABLE UNDER PADS(BEROVAN)', 'pharmaceutical' => 'N'],
+            ['cl2comb' => '01813000001', 'cl1comb' => '018130', 'cl2desc' => 'Blood Set', 'pharmaceutical' => 'N'],
+        ]);
+
+        $db->table('hcharge')->insert([
+            ['chrgcode' => 'DRUME', 'chrgdesc' => 'Drugs and Medicine'],
+            ['chrgcode' => 'DRUMF', 'chrgdesc' => 'Medical Supplies (Consignment)'],
+            ['chrgcode' => 'HOSPS', 'chrgdesc' => 'Supplies Pharmacy'],
+            ['chrgcode' => 'DRUM1', 'chrgdesc' => 'Oxygen (Consignment)'],
+        ]);
+
+        $db->table('hpatchrg')->insert([
+            ['enccode' => $enc, 'pcchrgdte' => '2026-12-29 09:00:00', 'chargcode' => 'DRUME', 'itemcode' => '0000000002551', 'pcstat' => 'A', 'deleted_at' => null],
+            ['enccode' => $enc, 'pcchrgdte' => '2026-12-29 09:01:00', 'chargcode' => 'DRUMF', 'itemcode' => '018261076', 'pcstat' => 'A', 'deleted_at' => null],
+            ['enccode' => $enc, 'pcchrgdte' => '2026-12-29 09:02:00', 'chargcode' => 'HOSPS', 'itemcode' => '01813000001', 'pcstat' => 'A', 'deleted_at' => null],
+            ['enccode' => $enc, 'pcchrgdte' => '2026-12-29 09:03:00', 'chargcode' => 'DRUM1', 'itemcode' => '0182500003', 'pcstat' => 'A', 'deleted_at' => null],
+        ]);
+
+        $response = $this->actingAs($user)
+            ->getJson('/clearance-data/fetch?enccode=' . urlencode($enc))
+            ->assertOk();
+
+        $pharma = collect($response->json('pharmacyOrders'));
+        $csr = collect($response->json('csrOrders'));
+        $cardio = collect($response->json('cardioOrders'));
+
+        $pharmaDescs = $pharma->pluck('item_description')->all();
+        $csrDescs = $csr->pluck('item_description')->all();
+
+        $this->assertContains('D5 0.3 NACL', $pharmaDescs);
+        $this->assertContains('D5 WATER', $pharmaDescs);
+        $this->assertContains('PNSS 1L', $pharmaDescs);
+        $this->assertContains('EUROMED', $pharmaDescs);
+        $this->assertContains('D5 IMB (DRUGS AND MEDICINE)', $pharmaDescs);
+        $this->assertEquals('U', $pharma->firstWhere('item_description', 'D5 0.3 NACL')['status']);
+
+        $this->assertCount(2, $csr);
+        $this->assertContains('DISPOSABLE UNDER PADS(BEROVAN) (MEDICAL SUPPLIES (CONSIGNMENT))', $csrDescs);
+        $this->assertContains('BLOOD SET (SUPPLIES PHARMACY)', $csrDescs);
+
+        $this->assertCount(1, $cardio);
+        $this->assertStringContainsString('OXYGEN', $cardio->first()['item_description']);
+    }
+
+    public function test_csr_supplies_including_spriv_4supp_and_srcchrg_csr_appear_in_csr_while_hpriv_stays_in_pharmacy(): void
+    {
+        $csrUser = User::factory()->create(['department' => 'CSR']);
+        $enc = 'ENC-CSR-SUPPLIES-001';
+        $hpercode = '000000000124899';
+
+        ClearanceTransaction::create([
+            'enccode' => $enc,
+            'hospital_number' => $hpercode,
+            'patient_name' => 'DELA CRUZ, JUAN',
+            'room_ward' => 'Medical Ward',
+            'overall_status' => 'Routing in Progress',
+        ]);
+
+        $db = DB::connection('ihomis');
+        $db->table('henctr')->insert([
+            'enccode' => $enc,
+            'hpercode' => $hpercode,
+            'encdate' => '2026-12-28 08:00:00',
+            'toecode' => 'ADM',
+            'encstat' => 'A',
+        ]);
+        $db->table('hadmlog')->insert([
+            'enccode' => $enc,
+            'hpercode' => $hpercode,
+            'admdate' => '2026-12-28 08:00:00',
+            'disdate' => null,
+        ]);
+
+        $db->table('hcharge')->insert([
+            ['chrgcode' => 'SPRIV', 'chrgdesc' => 'Excess - Supplies/CSR/OR'],
+            ['chrgcode' => 'OTH-X', 'chrgdesc' => 'Excess - Others'],
+            ['chrgcode' => 'HPRIV', 'chrgdesc' => 'Excess - Supplies/Pharmacy'],
+        ]);
+
+        $db->table('hpatchrg')->insert([
+            ['enccode' => $enc, 'pcchrgdte' => '2026-12-28 09:00:00', 'chargcode' => 'SPRIV', 'srcchrg' => 'WARD', 'itemcode' => 'SPRIV', 'pcstat' => 'A', 'deleted_at' => null],
+            ['enccode' => $enc, 'pcchrgdte' => '2026-12-28 09:01:00', 'chargcode' => 'OTH-X', 'srcchrg' => 'CSR', 'itemcode' => 'PRO14', 'pcstat' => 'A', 'deleted_at' => null],
+            ['enccode' => $enc, 'pcchrgdte' => '2026-12-28 09:02:00', 'chargcode' => '4Supp', 'srcchrg' => 'CSR', 'itemcode' => 'ITEM4S', 'pcstat' => 'A', 'deleted_at' => null],
+            ['enccode' => $enc, 'pcchrgdte' => '2026-12-28 09:03:00', 'chargcode' => 'HPRIV', 'srcchrg' => 'WARD', 'itemcode' => 'HPRIV', 'pcstat' => 'A', 'deleted_at' => null],
+        ]);
+
+        $response = $this->actingAs($csrUser)
+            ->getJson('/clearance-data/fetch?enccode=' . urlencode($enc))
+            ->assertOk();
+
+        $csrDescs = collect($response->json('csrOrders'))->pluck('item_description')->all();
+        $pharmaDescs = collect($response->json('pharmacyOrders'))->pluck('item_description')->all();
+        $orOrders = $response->json('orOrders');
+
+        $this->assertCount(3, $csrDescs);
+        $this->assertContains('SPRIV (EXCESS - SUPPLIES/CSR/OR)', $csrDescs);
+        $this->assertContains('PRO14 (EXCESS - OTHERS)', $csrDescs);
+        $this->assertContains('ITEM4S', $csrDescs);
+        $this->assertEmpty($orOrders);
+
+        $this->assertCount(1, $pharmaDescs);
+        $this->assertContains('HPRIV (EXCESS - SUPPLIES/PHARMACY)', $pharmaDescs);
+
+        // Verify Clearance/Index Inertia payload also receives csrOrders
+        $this->actingAs($csrUser)
+            ->get('/clearance-data/fetch?enccode=' . urlencode($enc))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Clearance/Index')
+                ->has('csrOrders', 3)
             );
     }
 }

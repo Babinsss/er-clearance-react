@@ -288,6 +288,7 @@ class ClearanceController extends Controller
             ->select([
                 'r.dodate as datelog',
                 'r.dmdcomb as order_code',
+                'm.dmdcomb as matched_dmdcomb',
                 \Illuminate\Support\Facades\DB::raw("TRIM(cl2.cl1comb) as major_category"),
                 \Illuminate\Support\Facades\DB::raw("cl2.pharmaceutical as is_pharma"),
                 \Illuminate\Support\Facades\DB::raw("COALESCE(
@@ -342,6 +343,7 @@ class ClearanceController extends Controller
             ->select([
                 'pc.pcchrgdte as datelog',
                 'pc.chargcode as chargcode',
+                'pc.srcchrg as srcchrg',
                 'c.chrgdesc as category',
                 'm.dmdcomb as matched_dmdcomb',
                 \Illuminate\Support\Facades\DB::raw("TRIM(pc.itemcode) as itemcode"),
@@ -486,10 +488,12 @@ class ClearanceController extends Controller
             $isBarcode = preg_match('/^\d{13}$/', $baseName); 
 
             $forcePharma = str_contains($desc, 'PHILRX') || str_contains($desc, 'SODIUM CHLORIDE');
+            $hasDrugMaster = !empty($item->matched_dmdcomb);
+            $isNonPharmaClass = $isPharma === 'N' || str_starts_with($majorCategory, '018');
 
-            if ($forcePharma) {
+            if ($forcePharma || ($hasDrugMaster && !$isNonPharmaClass)) {
                 $pharmacyOrders[] = $cleanItem;
-            } elseif ($isBarcode || $isPharma === 'N' || str_starts_with($majorCategory, '018') || preg_match($csrRegex, $baseName) || str_contains($desc, 'CSR')) {
+            } elseif ($isBarcode || $isNonPharmaClass || preg_match($csrRegex, $baseName) || str_contains($desc, 'CSR')) {
                 $csrOrders[] = $cleanItem;
             } else {
                 $pharmacyOrders[] = $cleanItem;
@@ -499,6 +503,7 @@ class ClearanceController extends Controller
         foreach ($chargeOrders as $item) {
             $category = trim($item->category ?? '');
             $chargCode = strtoupper(trim((string) ($item->chargcode ?? '')));
+            $srcChrg = strtoupper(trim((string) ($item->srcchrg ?? '')));
             $upperCategory = strtoupper($category);
             $majorCategory = trim($item->major_category ?? '');
             $isPharma = strtoupper(trim($item->is_pharma ?? ''));
@@ -525,14 +530,22 @@ class ClearanceController extends Controller
                     && !preg_match('/\b(DIFF\.?\s*CT|CT\/BT)\b/', $desc)
                     && preg_match('/(\bX-?RAY\b|\bUTZ\b|\bULTRASOUND\b|\bCT\b|\bMRI\b|\bSCAN\b|\bSONOGRAM\b|\bRADIOGRAPH\b|\bMAMMO\b|ABDOMEN, WHOLE)/', $desc));
             $isCardio = preg_match('/\bCARD|\bECG\b/', $upperCategory) || str_contains($desc, 'ECG') || $isOxygen;
-            $isOR = preg_match('/\b(OR|OPERATING ROOM|SURG|SURGERY)\b/', $upperCategory) || preg_match('/\b(OR FEE|SURGERY|MAJOR OP|MINOR OP|ANESTHESIA)\b/', $desc);
+            $isSupplies = in_array($chargCode, ['DRUMF', 'DRUMN', 'SURGS', 'SPRIV', '4SUPP'], true)
+                || $srcChrg === 'CSR'
+                || (str_contains($upperCategory, 'SUPPLIES') && !str_contains($upperCategory, 'PHARMACY'));
+            $isOR = !$isSupplies && (preg_match('/\b(OR|OPERATING ROOM|SURG|SURGERY)\b/', $upperCategory) || preg_match('/\b(OR FEE|SURGERY|MAJOR OP|MINOR OP|ANESTHESIA)\b/', $desc));
             $isLRDR = preg_match('/\b(DR|LR|DELIVERY ROOM|LABOR ROOM|OB-GYN)\b/', $upperCategory) || preg_match('/\b(DELIVERY|NSD|CESAREAN|EPISIOTOMY|NEWBORN)\b/', $desc);
             $isHDU = preg_match('/\b(HDU|CKD|DIALYSIS|HEMODIALYSIS)\b/', $upperCategory) || preg_match('/\b(HEMODIALYSIS|DIALYSIS)\b/', $desc);
             $isNICU = preg_match('/\b(NICU|NEONATAL)\b/', $upperCategory) || preg_match('/\b(NICU|NEONATAL)\b/', $desc);
-            $isSupplies = in_array($chargCode, ['DRUMF', 'DRUMN', 'SURGS', 'SPRIV'], true) || (str_contains($upperCategory, 'SUPPLIES') && !str_contains($upperCategory, 'PHARMACY'));
             $isExplicitPharma = preg_match('/PHARM|DRUG|MEDICINE/', $upperCategory) || $isPharma === 'Y' || !empty($item->matched_dmdcomb);
 
-            if ($forcePharma) {
+            $isNonPharmaClass = $isPharma === 'N' || str_starts_with($majorCategory, '018');
+            $isPurePharmaCharge = $isExplicitPharma
+                && !$isNonPharmaClass
+                && !$isSupplies
+                && !preg_match('/\bCSR\b/', $upperCategory);
+
+            if ($forcePharma || (!$isCardio && !$isRadio && !$isOR && !$isLRDR && !$isHDU && !$isNICU && $isPurePharmaCharge)) {
                 $pharmacyOrders[] = $cleanItem;
             } elseif ($isCardio) { 
                 $cardioOrders[] = $cleanItem;
@@ -546,7 +559,7 @@ class ClearanceController extends Controller
                 $hduOrders[] = $cleanItem;
             } elseif ($isNICU) {
                 $nicuOrders[] = $cleanItem;
-            } elseif ($isBarcode || $isPharma === 'N' || str_starts_with($majorCategory, '018') || preg_match($csrRegex, strtoupper($baseName)) || preg_match('/\bCSR\b/', $upperCategory) || preg_match('/\bSUPPLIES CSR\b/', $upperCategory) || $isSupplies) {
+            } elseif ($isBarcode || $isNonPharmaClass || preg_match($csrRegex, strtoupper($baseName)) || preg_match('/\bCSR\b/', $upperCategory) || preg_match('/\bSUPPLIES CSR\b/', $upperCategory) || $isSupplies) {
                 $csrOrders[] = $cleanItem;
             } elseif (preg_match('/\bLAB(ORATORY|S)?\b/', $upperCategory)) { 
                 $labOrders[] = $cleanItem; 
